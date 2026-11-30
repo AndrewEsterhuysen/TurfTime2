@@ -112,6 +112,10 @@ namespace TurfTime2
 
             appShell.Loaded += async (s, e) =>
             {
+#if WINDOWS
+                // Windows toast notifications for new chat messages (polls newest message per online team).
+                WinUI.WindowsChatNotifier.Start(window);
+#endif
                 // Windows is a setup client: no demo team (that is a Game-tab practice lineup).
                 if (!DesktopMode.IsWindows)
                     await EnsureDemoTeamOnFirstRunAsync();
