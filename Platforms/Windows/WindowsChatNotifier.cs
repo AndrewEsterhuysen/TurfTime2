@@ -1,9 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using Microsoft.Maui.Controls;
-using Microsoft.Windows.AppLifecycle;
-using Microsoft.Windows.AppNotifications;
-using Microsoft.Windows.AppNotifications.Builder;
+using CommunityToolkit.WinUI.Notifications;
 using Plugin.Firebase.Firestore;
 using TurfTime2.Helpers;
 using TurfTime2.Services;
@@ -25,10 +23,7 @@ internal static class WindowsChatNotifier
     private static bool _started;
     private static volatile bool _focused = true;
     private static Microsoft.Maui.Controls.Window? _window;
-    private static string? _pendingLaunchTeam;
-
-    [DllImport("shell32.dll", CharSet = CharSet.Unicode)] private static extern int SetCurrentProcessExplicitAppUserModelID(string appId);
-    private const string Aumid = "AndrewEsterhuysen.TurfTimer.Windows";
+    
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr h, int cmd);
     [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr h);
@@ -44,37 +39,18 @@ internal static class WindowsChatNotifier
 
         try
         {
-            // Unpackaged app: toasts are dropped unless the AUMID has a display name (and icon) in HKCU.
-            SetCurrentProcessExplicitAppUserModelID(Aumid);
-            using (var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\Classes\AppUserModelId\" + Aumid))
-            {
-                key.SetValue("DisplayName", "TurfTimer");
-                var icon = Path.Combine(AppContext.BaseDirectory, "appiconLargeTile.scale-200.png");
-                if (File.Exists(icon)) key.SetValue("IconUri", icon);
-            }
-            AppNotificationManager.Default.NotificationInvoked += OnInvoked;
-            AppNotificationManager.Default.Register();
-            Log("registered, setting=" + AppNotificationManager.Default.Setting);
+            // CommunityToolkit.WinUI.Notifications: registers the unpackaged app's AUMID + COM activator, so clicks
+            // reach this running process (and a click on a toast while closed launches the app).
+            ToastNotificationManagerCompat.OnActivated += OnActivated;
+            Log("registered");
+            if (ToastNotificationManagerCompat.WasCurrentProcessToastActivated())
+                Log("process was launched by a toast click");
         }
         catch (Exception ex)
         {
             Log("register failed: " + ex.Message);
             return; // no toasts, the rest of the app is unaffected
         }
-
-        // App was started by clicking a toast while it was closed.
-        try
-        {
-            var act = AppInstance.GetCurrent().GetActivatedEventArgs();
-            if (act.Kind == ExtendedActivationKind.AppNotification && act.Data is AppNotificationActivatedEventArgs a
-                && a.Arguments.TryGetValue("teamId", out var t) && !string.IsNullOrWhiteSpace(t))
-            {
-                _pendingLaunchTeam = t;
-                Log("launched from toast team=" + t);
-                _ = Task.Run(async () => { await Task.Delay(1500); Activate(t); });
-            }
-        }
-        catch (Exception ex) { Log("activation args: " + ex.Message); }
 
         ChatBadgeHelper.Changed += OnBadgeChanged;
         _ = Task.Run(PollLoopAsync);
@@ -85,7 +61,7 @@ internal static class WindowsChatNotifier
         // The user is reading a team's chat: take its toast out of the Action Center.
         var team = ChatBadgeHelper.IsChatVisible ? ChatBadgeHelper.VisibleChatTeamId : null;
         if (string.IsNullOrEmpty(team)) return;
-        try { _ = AppNotificationManager.Default.RemoveByTagAndGroupAsync(team, ToastGroup); } catch { /* ignore */ }
+        try { ToastNotificationManagerCompat.History.Remove(team, ToastGroup); } catch { /* ignore */ }
     }
 
     private static async Task PollLoopAsync()
@@ -181,31 +157,23 @@ internal static class WindowsChatNotifier
     {
         try
         {
-            var n = new AppNotificationBuilder()
+            new ToastContentBuilder()
                 .AddArgument("action", "openChat")
                 .AddArgument("teamId", teamId)
                 .AddText(team)
                 .AddText(body)
-                .SetAudioEvent(AppNotificationSoundEvent.Default)
-                .BuildNotification();
-            n.Tag = teamId;
-            n.Group = ToastGroup;
-            AppNotificationManager.Default.Show(n);
-            Log($"toast shown team={teamId} id={n.Id} setting={AppNotificationManager.Default.Setting}");
-            _ = Task.Run(async () =>
-            {
-                try { var all = await AppNotificationManager.Default.GetAllAsync(); Log($"action center holds {all.Count} toast(s)"); }
-                catch (Exception ex) { Log("GetAll: " + ex.Message); }
-            });
+                .Show(t => { t.Tag = teamId; t.Group = ToastGroup; }); // default sound; replaces that team's previous toast
+            Log($"toast shown team={teamId}");
         }
         catch (Exception ex) { Log("show failed: " + ex.Message); }
     }
 
-    private static void OnInvoked(AppNotificationManager sender, AppNotificationActivatedEventArgs args)
+    private static void OnActivated(ToastNotificationActivatedEventArgsCompat e)
     {
         try
         {
-            args.Arguments.TryGetValue("teamId", out var teamId);
+            var args = ToastArguments.Parse(e.Argument);
+            args.TryGetValue("teamId", out var teamId);
             Log($"toast clicked team={teamId}");
             Activate(teamId);
         }

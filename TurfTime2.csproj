@@ -199,6 +199,8 @@
 		<!-- Resolve androidx.tracing conflict: explicitly pin both tracing and tracing-ktx to same version -->
 				<!-- Windows-only: encrypts the stored Firebase refresh token (DPAPI) -->
 		<PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.0" Condition="$(TargetFramework.Contains('windows'))" />
+		<!-- Windows-only: native toast notifications for chat (unpackaged apps) -->
+		<PackageReference Include="CommunityToolkit.WinUI.Notifications" Version="7.1.2" Condition="$(TargetFramework.Contains('windows'))" />
 		<PackageReference Include="Xamarin.AndroidX.Tracing.Tracing" Version="1.3.0.1" Condition="$(TargetFramework.Contains('android'))" />
 		<PackageReference Include="Xamarin.AndroidX.Tracing.Tracing.Ktx" Version="1.3.0.1" Condition="$(TargetFramework.Contains('android'))" />
 	</ItemGroup>
