@@ -146,6 +146,7 @@ internal static class WindowsChatNotifier
         var team = Preferences.Get($"{teamId}_name", string.Empty);
         if (string.IsNullOrWhiteSpace(team)) team = Preferences.Get($"{teamId}_team_name", string.Empty);
         if (string.IsNullOrWhiteSpace(team)) team = "Team chat";
+        team = team.Split(" · ")[0].Trim(); // stored title is "Team · Club · Club": keep the team name
         var name = Str(data, "senderName");
         if (string.IsNullOrWhiteSpace(name)) name = "Someone";
         var text = Str(data, "text").Replace('\n', ' ').Trim();
