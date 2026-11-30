@@ -78,7 +78,17 @@ namespace TurfTime2
             try
             {
                 if (ChatTab is not null)
+                {
                     ChatTab.Title = ChatBadgeHelper.ChatTabTitle;
+                    // WinUI's navigation bar reads the section/item title, which doesn't follow the content's title.
+                    if (DesktopMode.IsWindows)
+                    {
+                        if (ChatTab.Parent is ShellSection section)
+                        {
+                            section.Title = ChatBadgeHelper.ChatTabTitle;
+                        }
+                    }
+                }
             }
             catch (Exception ex)
             {
