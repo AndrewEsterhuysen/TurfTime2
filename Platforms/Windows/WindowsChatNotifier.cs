@@ -27,6 +27,8 @@ internal static class WindowsChatNotifier
     private static Microsoft.Maui.Controls.Window? _window;
     private static string? _pendingLaunchTeam;
 
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)] private static extern int SetCurrentProcessExplicitAppUserModelID(string appId);
+    private const string Aumid = "AndrewEsterhuysen.TurfTimer.Windows";
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr h, int cmd);
     [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr h);
@@ -42,6 +44,14 @@ internal static class WindowsChatNotifier
 
         try
         {
+            // Unpackaged app: toasts are dropped unless the AUMID has a display name (and icon) in HKCU.
+            SetCurrentProcessExplicitAppUserModelID(Aumid);
+            using (var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\Classes\AppUserModelId\" + Aumid))
+            {
+                key.SetValue("DisplayName", "TurfTimer");
+                var icon = Path.Combine(AppContext.BaseDirectory, "appiconLargeTile.scale-200.png");
+                if (File.Exists(icon)) key.SetValue("IconUri", icon);
+            }
             AppNotificationManager.Default.NotificationInvoked += OnInvoked;
             AppNotificationManager.Default.Register();
             Log("registered");
