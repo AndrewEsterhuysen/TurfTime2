@@ -66,9 +66,11 @@ public sealed class ChatService : IChatService
 
         try
         {
+            // Latest 100 in timestamp order. LimitedTo(100) on an ascending
+            // query was the oldest 100, so new messages vanished after 100.
             var query = _db.GetCollection($"teams/{teamId}/messages")
                 .OrderBy("timestamp", descending: false)
-                .LimitedTo(100);
+                .LimitedToLast(100);
 
             FirestoreUsageMeter.SetFlag("watchingChat", true);
             var registration = query.AddSnapshotListener<Dictionary<string, object>>(
@@ -417,9 +419,9 @@ public sealed class ChatService : IChatService
     private async Task<List<ChatMessage>> LoadMessagesViaRestAsync(string teamId, string uid)
     {
         var idToken = await GetIdTokenAsync().ConfigureAwait(false);
-        // orderBy=timestamp (ascending). pageSize caps recent history.
+        // Newest 100 first; Parse sorts ascending so the UI stays chronological.
         var url =
-            $"https://firestore.googleapis.com/v1/projects/{FirebaseProjectId}/databases/(default)/documents/teams/{Uri.EscapeDataString(teamId)}/messages?pageSize=100&orderBy=timestamp";
+            $"https://firestore.googleapis.com/v1/projects/{FirebaseProjectId}/databases/(default)/documents/teams/{Uri.EscapeDataString(teamId)}/messages?pageSize=100&orderBy=timestamp%20desc";
 
         using var req = new HttpRequestMessage(HttpMethod.Get, url);
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", idToken);
