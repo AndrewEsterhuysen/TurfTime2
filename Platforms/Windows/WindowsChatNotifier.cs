@@ -54,7 +54,7 @@ internal static class WindowsChatNotifier
             }
             AppNotificationManager.Default.NotificationInvoked += OnInvoked;
             AppNotificationManager.Default.Register();
-            Log("registered");
+            Log("registered, setting=" + AppNotificationManager.Default.Setting);
         }
         catch (Exception ex)
         {
@@ -191,7 +191,12 @@ internal static class WindowsChatNotifier
             n.Tag = teamId;
             n.Group = ToastGroup;
             AppNotificationManager.Default.Show(n);
-            Log($"toast shown team={teamId}");
+            Log($"toast shown team={teamId} id={n.Id} setting={AppNotificationManager.Default.Setting}");
+            _ = Task.Run(async () =>
+            {
+                try { var all = await AppNotificationManager.Default.GetAllAsync(); Log($"action center holds {all.Count} toast(s)"); }
+                catch (Exception ex) { Log("GetAll: " + ex.Message); }
+            });
         }
         catch (Exception ex) { Log("show failed: " + ex.Message); }
     }
