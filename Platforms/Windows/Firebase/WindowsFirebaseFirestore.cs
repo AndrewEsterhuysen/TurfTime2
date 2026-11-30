@@ -133,7 +133,10 @@ public sealed class WindowsFirebaseFirestore : IFirebaseFirestore
         return (docs, resp.RootElement.GetRawText());
     }
 
-    internal static IDisposable Poll(Func<Task<string>> fetchAndDeliver, Action<Exception>? onError)
+    /// <summary>Team chat is polled faster than other listeners (see WinQuery.AddSnapshotListener).</summary>
+    internal static readonly TimeSpan ChatPollInterval = TimeSpan.FromSeconds(4);
+
+    internal static IDisposable Poll(Func<Task<string>> fetchAndDeliver, Action<Exception>? onError, TimeSpan? interval = null)
     {
         var cts = new CancellationTokenSource();
         _ = Task.Run(async () =>
@@ -147,7 +150,7 @@ public sealed class WindowsFirebaseFirestore : IFirebaseFirestore
                     last = sig;
                 }
                 catch (Exception ex) when (!cts.IsCancellationRequested) { onError?.Invoke(ex); }
-                try { await Task.Delay(PollInterval, cts.Token).ConfigureAwait(false); } catch (OperationCanceledException) { }
+                try { await Task.Delay(interval ?? PollInterval, cts.Token).ConfigureAwait(false); } catch (OperationCanceledException) { }
             }
             _ = last;
         });
@@ -402,6 +405,32 @@ internal class WinQuery : IQuery
     public IDisposable AddSnapshotListener<T>(Action<IQuerySnapshot<T>> onChanged, Action<Exception>? onError = null, bool includeMetaDataChanges = false)
     {
         string? last = null;
+
+        // Team chat (teams/{t}/messages): poll every 4 s, but keep Firestore reads low. Each tick reads only the
+        // newest message (1 read); the full list (up to 100 reads) is fetched when that changed, and every 5th tick
+        // (about 20 s) so reactions, pins and deletes on older messages still arrive.
+        if (!AllDescendants && CollectionId == "messages" && ParentPath.StartsWith("teams/", StringComparison.Ordinal))
+        {
+            var probe = Clone();
+            probe._orders.Clear();
+            probe._orders.Add(("timestamp", true));
+            probe._limit = 1;
+            probe.LimitToLast = false;
+            probe._startAt = probe._endAt = null;
+            string? lastProbe = null;
+            var tick = 0;
+            return WindowsFirebaseFirestore.Poll(async () =>
+            {
+                var (_, probeRaw) = await Fs.RunQueryAsync(probe).ConfigureAwait(false);
+                var full = tick++ % 5 == 0 || probeRaw != lastProbe;
+                lastProbe = probeRaw;
+                if (!full) return last ?? "";
+                var (docs, raw) = await Fs.RunQueryAsync(this).ConfigureAwait(false);
+                if (raw != last) { last = raw; onChanged(BuildSnapshot<T>(docs)); }
+                return raw;
+            }, onError, WindowsFirebaseFirestore.ChatPollInterval);
+        }
+
         return WindowsFirebaseFirestore.Poll(async () =>
         {
             var (docs, raw) = await Fs.RunQueryAsync(this).ConfigureAwait(false);

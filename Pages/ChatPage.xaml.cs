@@ -960,6 +960,7 @@ public partial class ChatPage : ContentPage
 
 	private async Task RegisterFcmTokenAsync()
 	{
+		if (Helpers.DesktopMode.IsWindows) return; // no push on Windows
 		if (Interlocked.CompareExchange(ref _fcmRegisterInFlight, 1, 0) != 0)
 			return;
 		try

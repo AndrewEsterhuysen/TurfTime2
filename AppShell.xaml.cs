@@ -37,14 +37,13 @@ namespace TurfTime2
 
             if (DesktopMode.IsWindows)
             {
-                // Setup client: game play and chat stay on the phone.
+                // Setup client: game play stays on the phone. Team chat is available (Chat tab shows for online team members).
                 GameTab.IsVisible = false;
-                ChatTab.IsVisible = false;
                 SettingsTab.Title = "Setup";
                 DetailsTab.Title = "Team details";
                 try
                 {
-                    // Setup first: Setup | Team details | Help
+                    // Setup first: Setup | Team details | Chat | Help
                     if (SettingsTab.Parent is ShellSection sec && sec.Parent is ShellItem item && item.Items.IndexOf(sec) > 0)
                     {
                         item.Items.Remove(sec);
@@ -134,7 +133,7 @@ namespace TurfTime2
             // Chat is available whenever the user has any online team membership
             // (multi-team Chat strip), even if Game is currently on a local team.
             var hasOnlineMembership = HasOnlineTeamMembership();
-            ChatTab.IsVisible = hasOnlineMembership && !DesktopMode.IsWindows;
+            ChatTab.IsVisible = hasOnlineMembership;
             DetailsTab.IsVisible = hasTeam || !isLocal;
 
             GameTab.IsEnabled = hasTeam;
