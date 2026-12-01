@@ -70,6 +70,8 @@
     <x:String x:Key="PvIconOpenNew">&#xe89e;</x:String>
     <x:String x:Key="PvIconCalendar">&#xe916;</x:String>
     <x:String x:Key="PvIconSchedule">&#xe192;</x:String>
+    <x:String x:Key="PvIconCamera">&#xe412;</x:String>
+    <x:String x:Key="PvIconPhotoLibrary">&#xe413;</x:String>
 
     <!-- ===== Page ===== -->
     <Style x:Key="PvPage" TargetType="ContentPage">

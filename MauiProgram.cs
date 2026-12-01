@@ -94,6 +94,9 @@ namespace TurfTime2
             builder.Services.AddSingleton(_ => CrossFirebaseCloudMessaging.Current);
             builder.Services.AddSingleton(_ => CrossFirebaseFunctions.Current);
             builder.Services.AddSingleton<Services.IFirebaseAuthService, Services.FirebaseAuthService>();
+            builder.Services.AddSingleton<Services.IFirebaseStorageService, Services.FirebaseStorageService>();
+            builder.Services.AddSingleton<Services.IChatImageProcessor, Services.ChatImageProcessor>();
+            builder.Services.AddSingleton<Services.IChatImageCache, Services.ChatImageCache>();
             builder.Services.AddSingleton<Services.IChatService, Services.ChatService>();
             builder.Services.AddSingleton<Services.ICloudTeamService, Services.CloudTeamService>();
 
