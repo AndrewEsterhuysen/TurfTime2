@@ -1,3 +1,4 @@
+using System.Net.Http;
 using TurfTime2.Helpers;
 using TurfTime2.Models;
 int fails = 0;
@@ -243,6 +244,41 @@ Check(InviteCodes.HashAdminCode("abcd-efgh-ijkl-mnop") == InviteCodes.HashAdminC
 Check(InviteCodes.HashAdminCode("TEST-CODE").Length == 64, "hash is 64 hex chars");
 Check(InviteCodes.HashAdminCode("TEST-CODE") != InviteCodes.HashAdminCode("TEST-CODF"), "different codes hash differently");
 Check(InviteCodes.Normalize("") == "" && InviteCodes.Compact(null) == "", "empty/null codes");
+
+
+// 12. Details Club Players tile visibility and timeout copy
+Check(!ClubPlayersTile.ShouldShow(false, "club-1", "admin", "admin", "owner"), "tile hidden for local team");
+Check(!ClubPlayersTile.ShouldShow(true, "", "admin", "admin", "owner"), "tile hidden when club_id is missing");
+Check(!ClubPlayersTile.ShouldShow(true, "   ", "admin", "admin", "owner"), "tile hidden when club_id is whitespace");
+Check(ClubPlayersTile.ShouldShow(true, "club-1", "admin", "member", ""), "tile shown for per-team admin even if global role is member");
+Check(ClubPlayersTile.ShouldShow(true, "club-1", "Admin", "member", ""), "tile shown for per-team Admin (any case)");
+Check(!ClubPlayersTile.ShouldShow(true, "club-1", "member", "member", ""), "tile hidden for team member with empty club role cache");
+Check(ClubPlayersTile.ShouldShow(true, "club-1", "member", "member", "owner"), "tile shown for cached club owner");
+Check(ClubPlayersTile.ShouldShow(true, "club-1", "", "admin", ""), "tile shown from global user_role when per-team role is empty");
+Check(!ClubPlayersTile.ShouldShow(true, "club-1", "member", "admin", ""), "per-team member wins over stale global admin");
+Check(ClubPlayersTile.ShouldShow(true, "club-1", "", "", "admin"), "tile shown for cached club admin when roles are empty");
+Check(!ClubPlayersTile.ShouldShow(true, "club-1", "member", "member", "coach"), "cached coach is not enough for the Details tile (page re-checks)");
+Check(ClubPlayersTile.ResolveTeamRole("admin", "member") == "admin", "resolve: per-team role wins");
+Check(ClubPlayersTile.ResolveTeamRole("  ", "admin") == "admin", "resolve: blank per-team falls back to global");
+Check(ClubPlayersTile.ResolveTeamRole(null, null) == "member", "resolve: default member");
+Check(ClubPlayersTile.IsTeamAdmin("admin", "member") && !ClubPlayersTile.IsTeamAdmin("member", "admin"),
+      "IsTeamAdmin follows per-team role");
+Check(ClubPlayersTile.RestTimeout == TimeSpan.FromSeconds(15), "REST timeout is 15 seconds");
+Check(ClubPlayersTile.IsTimeout(new TimeoutException()), "TimeoutException is a timeout");
+Check(ClubPlayersTile.IsTimeout(new TaskCanceledException()), "TaskCanceledException without cancel is a timeout");
+Check(ClubPlayersTile.IsTimeout(new HttpRequestException("fail", new TimeoutException())), "timeout wrapped in HttpRequestException");
+var cancelled = new CancellationTokenSource();
+cancelled.Cancel();
+Check(!ClubPlayersTile.IsTimeout(new TaskCanceledException(), cancelled.Token), "intentional cancel is not a timeout");
+Check(!ClubPlayersTile.IsTimeout(new InvalidOperationException("nope")), "other exceptions are not timeouts");
+Check(ClubPlayersTile.MessageForUnreachable(new TimeoutException()) == ClubPlayersTile.TimedOutMessage,
+      "timeout message is explicit");
+Check(ClubPlayersTile.MessageForUnreachable(new HttpRequestException("offline")) == ClubPlayersTile.UnreachableMessage,
+      "generic unreachable message unchanged");
+Check(ClubPlayersTile.TimedOutMessage.Contains("timed out", StringComparison.OrdinalIgnoreCase)
+      && ClubPlayersTile.TimedOutMessage.Contains("try again", StringComparison.OrdinalIgnoreCase),
+      "timeout copy mentions timed out and retry");
+
 
 Console.WriteLine(fails == 0 ? "ALL PASS" : $"{fails} FAILED");
 return fails;
