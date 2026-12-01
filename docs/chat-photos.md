@@ -18,14 +18,9 @@ Team chat can attach photos from the camera or the system photo picker. The iOS 
 
 ## Provisioning Storage
 
-1. In the Firebase console for **turf-timer** (Blaze), enable **Storage**.
-2. Location trade-off:
-   - **United States (e.g. us-central1):** stays on the free egress allowance for most of the early traffic.
-   - **australia-southeast1 (Sydney):** closer for Australian users, but egress is billed at about **$0.12 / GB**. A typical 200–400 KB photo is a fraction of a cent.
-3. Deploy rules only after Andrew says so:
+Done 1 Dec 2026 (Australia/Sydney). Default bucket `turf-timer.firebasestorage.app` was created in **US-CENTRAL1** (Always Free tier for new default buckets).
 
-```
-firebase deploy --only storage,firestore:rules --project turf-timer
-```
+Rules deployed the same day (not the stale branch `firestore.rules` as-is):
 
-Until Storage is enabled, the app shows a failed send with Retry. The default bucket name in the app config is `turf-timer.firebasestorage.app`.
+- Storage: `projects/turf-timer/rulesets/2dba8b52-61e7-42e4-9610-28719f88dc08`
+- Firestore: `projects/turf-timer/rulesets/819e4652-2f8e-49d9-be66-fe97efa12198` — live production ruleset `029c0d45-b6eb-45a8-8043-463a414b71a8` plus only the chat-photo create-rule change (the branch was behind production club-admin invites, audit log, and related helpers).
