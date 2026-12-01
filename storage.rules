@@ -47,11 +47,17 @@ service firebase.storage {
     match /teams/{teamId}/chat/{messageId}/{fileName} {
       allow read: if isTeamMember(teamId) || isTeamOwner(teamId);
 
+      // Content uploads (including overwrites) are evaluated as create, not
+      // update. allow update only covers metadata changes. resource is set
+      // for an overwrite only if object versioning is enabled on the bucket.
+      // Do not deploy this change until Andrew approves; versioning may also
+      // need to be turned on for the deny-overwrite check to take effect.
       allow create: if isTeamMember(teamId)
         && isOwnMessagePath(messageId)
         && isChatPhotoFile(fileName)
         && request.resource.contentType.matches('image/.*')
-        && request.resource.size < 2 * 1024 * 1024;
+        && request.resource.size < 2 * 1024 * 1024
+        && resource == null;
 
       allow update: if false;
 
