@@ -21,18 +21,15 @@ public static class MatchOpponentDisplay
         return t is null ? null : $"vs {t}";
     }
 
-    /// <summary>Reports picker row: date, optional "vs Opponent", optional duration.</summary>
-    public static string PickerLabel(DateTime startTime, string? opponent, int matchDuration)
+    /// <summary>Reports picker row: date, optional "vs Opponent", optional duration in minutes (SessionSummary.MatchDuration).</summary>
+    public static string PickerLabel(DateTime startTime, string? opponent, int matchDurationMinutes)
     {
         var displayText = $"{startTime:MMM dd, yyyy h:mm tt}";
         var vs = FormatVs(opponent);
         if (vs is not null)
             displayText += $" {vs}";
-        if (matchDuration > 0)
-        {
-            var minutes = matchDuration / 60;
-            displayText += $" ({minutes} min)";
-        }
+        if (matchDurationMinutes > 0)
+            displayText += $" ({matchDurationMinutes} min)";
         return displayText;
     }
 

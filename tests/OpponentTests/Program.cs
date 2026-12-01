@@ -91,11 +91,11 @@ Check(MatchOpponentDisplay.FormatVs(null) is null
       && MatchOpponentDisplay.FormatVs("  Rovers ") == "vs Rovers",
     "FormatVs hides blank and trims");
 
-var label = MatchOpponentDisplay.PickerLabel(new DateTime(2026, 6, 13, 9, 0, 0), "North United", 5400);
-Check(label.Contains("vs North United", StringComparison.Ordinal) && label.Contains("Jun 13, 2026", StringComparison.Ordinal),
-    "picker label includes vs opponent: " + label);
-var labelNo = MatchOpponentDisplay.PickerLabel(new DateTime(2026, 6, 13, 9, 0, 0), "", 5400);
-Check(!labelNo.Contains("vs ", StringComparison.Ordinal),
+var label = MatchOpponentDisplay.PickerLabel(new DateTime(2026, 6, 13, 9, 0, 0), "North United", 90);
+Check(label.Contains("vs North United", StringComparison.Ordinal) && label.Contains("Jun 13, 2026", StringComparison.Ordinal) && label.Contains("(90 min)", StringComparison.Ordinal),
+    "picker label includes vs opponent and minutes: " + label);
+var labelNo = MatchOpponentDisplay.PickerLabel(new DateTime(2026, 6, 13, 9, 0, 0), "", 90);
+Check(!labelNo.Contains("vs ", StringComparison.Ordinal) && labelNo.Contains("(90 min)", StringComparison.Ordinal),
     "picker label omits vs when opponent empty: " + labelNo);
 
 var reportJson = JsonDocument.Parse(json).RootElement;
