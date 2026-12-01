@@ -19,7 +19,8 @@ public partial class ChatPage : ContentPage
 	private IFirebaseAuthService? _auth;
 	private IChatImageProcessor? _processor;
 	private IChatImageCache? _cache;
-	private bool _imageTapHandled;
+	private bool _suppressImageTap;
+	private long _lastMenuOpenTicks;
 	private IDisposable? _subscription;
 	private string _teamId = string.Empty;
 	private string _myUid = string.Empty;
@@ -28,8 +29,6 @@ public partial class ChatPage : ContentPage
 	private bool _isAdmin;
 	private ChatMessage? _replyTo;
 	private ChatMessage? _pinned;
-	private DateTime _pointerDownUtc;
-	private ChatMessage? _pointerMessage;
 	private int _rebuildGeneration;
 	/// <summary>True while a modal pushed from Chat (e.g. reaction picker) is open; its dismissal re-fires OnAppearing.</summary>
 	private bool _returningFromModal;
@@ -618,31 +617,12 @@ public partial class ChatPage : ContentPage
 		var column = new VerticalStackLayout { Spacing = 0, Children = { border, reactionsRow } };
 		root.Children.Add(column);
 
-		// Gestures: short press = actions, long press (~450ms) = reaction picker
-		var pointer = new PointerGestureRecognizer();
-		pointer.PointerPressed += (_, _) =>
-		{
-			_pointerDownUtc = DateTime.UtcNow;
-			_pointerMessage = border.BindingContext as ChatMessage;
-		};
-		pointer.PointerReleased += async (_, _) =>
-		{
-			var msg = _pointerMessage ?? border.BindingContext as ChatMessage;
-			_pointerMessage = null;
-			if (msg is null || msg.UploadState is ChatUploadState.Sending or ChatUploadState.Failed)
-				return;
-			if (_imageTapHandled)
-			{
-				_imageTapHandled = false;
-				return;
-			}
-			var held = (DateTime.UtcNow - _pointerDownUtc).TotalMilliseconds;
-			if (held >= 450)
-				await ShowReactionPickerAsync(msg);
-			else
-				await ShowMessageActionsAsync(msg);
-		};
-		border.GestureRecognizers.Add(pointer);
+		// Action menu: native long-press only (still ~500 ms hold, cancelled
+		// if the finger moves more than 10 pt or lifts early). A short tap or
+		// a CollectionView scroll must not open the menu. Attach to the bubble
+		// and the photo so a press on the image is also recognized.
+		ChatLongPressEffect.Attach(border, OnBubbleLongPressed);
+		ChatLongPressEffect.Attach(photo, OnBubbleLongPressed);
 
 		// CollectionView sets BindingContext after the template factory returns.
 		root.BindingContextChanged += (_, _) =>
@@ -809,6 +789,57 @@ public partial class ChatPage : ContentPage
 			fs.Spans.Add(new Span { Text = text[last..], TextColor = PitchVolt.Text.Current, FontFamily = "Inter", FontSize = 15 });
 
 		return fs;
+	}
+
+	private void OnBubbleLongPressed(object? sender, EventArgs e)
+	{
+		var element = (sender as ChatLongPressEffect)?.Element
+			?? (sender as Element);
+		var msg = MessageFromElement(element);
+		if (msg is null || msg.IsDeleted || msg.UploadState is ChatUploadState.Sending or ChatUploadState.Failed)
+			return;
+
+		var now = DateTime.UtcNow.Ticks;
+		if (now - _lastMenuOpenTicks < TimeSpan.TicksPerMillisecond * 300)
+			return;
+		_lastMenuOpenTicks = now;
+
+		_suppressImageTap = true;
+		try
+		{
+			HapticFeedback.Default.Perform(HapticFeedbackType.LongPress);
+		}
+		catch
+		{
+			/* optional */
+		}
+		_ = OpenMessageActionsAsync(msg);
+	}
+
+	private async Task OpenMessageActionsAsync(ChatMessage msg)
+	{
+		try
+		{
+			await ShowMessageActionsAsync(msg);
+		}
+		finally
+		{
+			// Keep suppressing a photo tap that may fire when the finger lifts
+			// after the long-press is recognized.
+			await Task.Delay(300);
+			_suppressImageTap = false;
+		}
+	}
+
+	private static ChatMessage? MessageFromElement(Element? element)
+	{
+		while (element is not null)
+		{
+			if (element.BindingContext is ChatMessage msg)
+				return msg;
+			element = element.Parent;
+		}
+		return null;
 	}
 
 	private async Task ShowReactionPickerAsync(ChatMessage msg)
@@ -1171,7 +1202,8 @@ public partial class ChatPage : ContentPage
 			var tap = new TapGestureRecognizer();
 			tap.Tapped += async (_, _) =>
 			{
-				_imageTapHandled = true;
+				if (_suppressImageTap)
+					return;
 				await OpenImageViewerAsync(msg);
 			};
 			photo.GestureRecognizers.Add(tap);

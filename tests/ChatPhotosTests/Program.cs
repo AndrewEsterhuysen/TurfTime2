@@ -206,6 +206,27 @@ Check(ChatPhotoUi.EnsureThumbCache(cache, bad) is null, "a non-JPEG preview file
 Check(ChatPhotoUi.ShouldDownloadThumb(notJpeg), "a non-JPEG preview must fall back to download");
 Check(FirebaseStorageUrls.IsJpegFile(null) is false, "IsJpegFile rejects a missing path");
 
+// Chat action menu: only a still 500 ms hold opens it. A scroll (>10 pt)
+// or an early lift must not.
+Check(ChatBubbleGestures.HoldDurationMs == 500, "long-press hold is 500 ms");
+Check(ChatBubbleGestures.MovementCancelPt == 10, "long-press movement slop is 10 pt");
+Check(ChatBubbleGestures.Evaluate(499, fingerStillDown: true, movedPastThreshold: false) == ChatBubbleGestures.Outcome.InProgress,
+    "499 ms still hold is not yet a long press");
+Check(ChatBubbleGestures.Evaluate(500, fingerStillDown: true, movedPastThreshold: false) == ChatBubbleGestures.Outcome.Menu,
+    "500 ms still hold opens the menu");
+Check(ChatBubbleGestures.Evaluate(800, fingerStillDown: true, movedPastThreshold: false) == ChatBubbleGestures.Outcome.Menu,
+    "a longer still hold still opens the menu");
+Check(ChatBubbleGestures.Evaluate(200, fingerStillDown: false, movedPastThreshold: false) == ChatBubbleGestures.Outcome.Cancelled,
+    "lifting early does not open the menu");
+Check(ChatBubbleGestures.Evaluate(800, fingerStillDown: false, movedPastThreshold: false) == ChatBubbleGestures.Outcome.Cancelled,
+    "a lift is never what opens the menu");
+Check(ChatBubbleGestures.Evaluate(600, fingerStillDown: true, movedPastThreshold: true) == ChatBubbleGestures.Outcome.Cancelled,
+    "movement past the slop cancels even after 500 ms");
+Check(!ChatBubbleGestures.MovementCancels(0, 0, 6, 8), "10 pt exactly is still inside the slop");
+Check(ChatBubbleGestures.MovementCancels(0, 0, 8, 8), "a diagonal of ~11.3 pt cancels");
+Check(!ChatBubbleGestures.MovementCancels(0, 0, 10, 0), "10 pt horizontal is still inside the slop");
+Check(ChatBubbleGestures.MovementCancels(0, 0, 10.1, 0), "more than 10 pt cancels");
+
 var cameraMsg = ChatPhotoUi.CameraErrorMessage(new InvalidOperationException("NSPhotoLibraryAddUsageDescription is required."));
 Check(cameraMsg.StartsWith("Could not take a photo.", StringComparison.Ordinal)
       && cameraMsg.Contains("NSPhotoLibraryAddUsageDescription", StringComparison.Ordinal),
@@ -263,6 +284,10 @@ if (File.Exists(chatSrc))
         Check(!snippet.Contains("IsVisible = false", StringComparison.Ordinal),
             "imageHost grid does not start hidden");
     }
+    Check(!src.Contains("new PointerGestureRecognizer()", StringComparison.Ordinal),
+        "chat bubbles do not open the menu on PointerGesture release");
+    Check(src.Contains("ChatLongPressEffect.Attach", StringComparison.Ordinal),
+        "chat bubbles attach the native long-press effect");
 }
 
 Console.WriteLine(fails == 0 ? "ALL PASS" : $"{fails} FAILED");
