@@ -39,6 +39,7 @@ public sealed class MatchScheduleService : IMatchScheduleService
             var matchTime = Preferences.Get(TeamKey(teamId, "setup_match_time"), string.Empty);
             var arriveTime = Preferences.Get(TeamKey(teamId, "setup_arrive_time"), string.Empty);
             var locationName = Preferences.Get(TeamKey(teamId, "setup_location_name"), string.Empty);
+            var opponent = Preferences.Get(TeamKey(teamId, "setup_opponent"), string.Empty);
             var latitude = Preferences.Get(TeamKey(teamId, "setup_latitude"), string.Empty);
             var longitude = Preferences.Get(TeamKey(teamId, "setup_longitude"), string.Empty);
             var mapsLink = Preferences.Get(TeamKey(teamId, "setup_maps_link"), string.Empty);
@@ -53,6 +54,7 @@ public sealed class MatchScheduleService : IMatchScheduleService
                 MatchTime = matchTime,
                 ArriveTime = arriveTime,
                 LocationName = locationName,
+                Opponent = opponent,
                 Latitude = latitude,
                 Longitude = longitude,
                 MapsLink = mapsLink,
@@ -88,6 +90,7 @@ public sealed class MatchScheduleService : IMatchScheduleService
             Preferences.Set(TeamKey(teamId, "setup_match_time"), schedule.MatchTime ?? string.Empty);
             Preferences.Set(TeamKey(teamId, "setup_arrive_time"), schedule.ArriveTime ?? string.Empty);
             Preferences.Set(TeamKey(teamId, "setup_location_name"), schedule.LocationName ?? string.Empty);
+            Preferences.Set(TeamKey(teamId, "setup_opponent"), schedule.Opponent ?? string.Empty);
             Preferences.Set(TeamKey(teamId, "setup_latitude"), schedule.Latitude ?? string.Empty);
             Preferences.Set(TeamKey(teamId, "setup_longitude"), schedule.Longitude ?? string.Empty);
             Preferences.Set(TeamKey(teamId, "setup_maps_link"), schedule.MapsLink ?? string.Empty);
@@ -296,6 +299,7 @@ public sealed class MatchScheduleService : IMatchScheduleService
             ["matchTime"] = new Dictionary<string, object> { ["stringValue"] = schedule.MatchTime ?? "" },
             ["arriveTime"] = new Dictionary<string, object> { ["stringValue"] = schedule.ArriveTime ?? "" },
             ["locationName"] = new Dictionary<string, object> { ["stringValue"] = schedule.LocationName ?? "" },
+            ["opponent"] = new Dictionary<string, object> { ["stringValue"] = schedule.Opponent ?? "" },
             ["latitude"] = new Dictionary<string, object> { ["stringValue"] = schedule.Latitude ?? "" },
             ["longitude"] = new Dictionary<string, object> { ["stringValue"] = schedule.Longitude ?? "" },
             ["mapsLink"] = new Dictionary<string, object> { ["stringValue"] = schedule.MapsLink ?? "" },
@@ -307,7 +311,7 @@ public sealed class MatchScheduleService : IMatchScheduleService
         var body = JsonSerializer.Serialize(new { fields });
         var fieldNames = new[]
         {
-            "schemaVersion", "matchDate", "matchTime", "arriveTime", "locationName",
+            "schemaVersion", "matchDate", "matchTime", "arriveTime", "locationName", "opponent",
             "latitude", "longitude", "mapsLink", "lastModifiedUtc", "updatedByUid", "updatedByDisplayName"
         };
         var mask = string.Join("&", fieldNames.Select(f => $"updateMask.fieldPaths={Uri.EscapeDataString(f)}"));
@@ -451,6 +455,7 @@ public sealed class MatchScheduleService : IMatchScheduleService
         ["matchTime"] = s.MatchTime ?? "",
         ["arriveTime"] = s.ArriveTime ?? "",
         ["locationName"] = s.LocationName ?? "",
+        ["opponent"] = s.Opponent ?? "",
         ["latitude"] = s.Latitude ?? "",
         ["longitude"] = s.Longitude ?? "",
         ["mapsLink"] = s.MapsLink ?? "",
@@ -471,6 +476,7 @@ public sealed class MatchScheduleService : IMatchScheduleService
                 MatchTime = ReadString(data, "matchTime"),
                 ArriveTime = ReadString(data, "arriveTime"),
                 LocationName = ReadString(data, "locationName"),
+                Opponent = ReadString(data, "opponent"),
                 Latitude = ReadString(data, "latitude"),
                 Longitude = ReadString(data, "longitude"),
                 MapsLink = ReadString(data, "mapsLink"),
@@ -510,6 +516,7 @@ public sealed class MatchScheduleService : IMatchScheduleService
                 MatchTime = ReadRestString(fields, "matchTime"),
                 ArriveTime = ReadRestString(fields, "arriveTime"),
                 LocationName = ReadRestString(fields, "locationName"),
+                Opponent = ReadRestString(fields, "opponent"),
                 Latitude = ReadRestString(fields, "latitude"),
                 Longitude = ReadRestString(fields, "longitude"),
                 MapsLink = ReadRestString(fields, "mapsLink"),

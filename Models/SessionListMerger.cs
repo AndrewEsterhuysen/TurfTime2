@@ -24,7 +24,7 @@ public static class SessionListMerger
 {
     /// <summary>Summary fields read by the REST list (sessionJson is skipped to keep it small).</summary>
     public static readonly string[] SummaryFieldPaths =
-        ["sessionId", "startTime", "endTime", "location", "matchDuration"];
+        ["sessionId", "startTime", "endTime", "location", "opponent", "matchDuration"];
 
     /// <summary>
     /// Parses one page of a Firestore REST <c>documents.list</c> response.
@@ -66,6 +66,7 @@ public static class SessionListMerger
             StartTime = (start ?? end ?? DateTimeOffset.MinValue).UtcDateTime,
             EndTime = end?.UtcDateTime,
             Location = hasFields ? RestString(f, "location") : "",
+            Opponent = hasFields ? RestString(f, "opponent") : "",
             MatchDuration = (hasFields ? RestInt(f, "matchDuration") : 0) / 60
         };
     }
@@ -87,6 +88,8 @@ public static class SessionListMerger
         var end = parsed?.EndTime ?? SdkTimestamp(data, "endTime");
         var location = parsed?.Location;
         if (string.IsNullOrEmpty(location)) location = SdkString(data, "location");
+        var opponent = parsed?.Opponent;
+        if (string.IsNullOrEmpty(opponent)) opponent = SdkString(data, "opponent");
         var durationSeconds = parsed?.MatchDurationSeconds ?? SdkInt(data, "matchDuration");
         return new SessionSummary
         {
@@ -94,6 +97,7 @@ public static class SessionListMerger
             StartTime = (start ?? end ?? DateTimeOffset.MinValue).UtcDateTime,
             EndTime = end?.UtcDateTime,
             Location = location ?? "",
+            Opponent = opponent ?? "",
             MatchDuration = durationSeconds / 60
         };
     }
@@ -104,6 +108,7 @@ public static class SessionListMerger
         StartTime = s.StartTime.UtcDateTime,
         EndTime = s.EndTime?.UtcDateTime,
         Location = s.Location ?? "",
+        Opponent = s.Opponent ?? "",
         MatchDuration = s.MatchDurationSeconds / 60
     };
 
@@ -139,6 +144,7 @@ public static class SessionListMerger
                     StartTime = s.StartTime,
                     EndTime = s.EndTime,
                     Location = s.Location ?? "",
+                    Opponent = s.Opponent ?? "",
                     MatchDuration = s.MatchDuration
                 };
                 continue;
@@ -146,6 +152,7 @@ public static class SessionListMerger
             existing.EndTime ??= s.EndTime;
             if (existing.StartTime == DateTime.MinValue) existing.StartTime = s.StartTime;
             if (string.IsNullOrEmpty(existing.Location)) existing.Location = s.Location ?? "";
+            if (string.IsNullOrEmpty(existing.Opponent)) existing.Opponent = s.Opponent ?? "";
             if (existing.MatchDuration == 0) existing.MatchDuration = s.MatchDuration;
         }
 

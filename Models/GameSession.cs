@@ -30,7 +30,11 @@ public sealed class GameSession
     public string SessionId { get; init; } = Guid.NewGuid().ToString();
     public DateTimeOffset StartTime { get; init; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? EndTime { get; set; }
-    public string? Location { get; init; }
+    public string? Location { get; set; }
+
+    /// <summary>Opposing team name, copied from the fixture at kickoff. Null when not set or for older sessions.</summary>
+    public string? Opponent { get; set; }
+
     public int MatchDurationSeconds { get; init; }
     public int RotationIntervalSeconds { get; init; }
     // init (not get-only) so System.Text.Json restores events when a saved session is deserialized
@@ -57,5 +61,7 @@ public class SessionSummary
     public DateTime StartTime { get; set; }
     public DateTime? EndTime { get; set; }
     public string Location { get; set; } = "";
+    /// <summary>Opposing team name when known; empty for older sessions.</summary>
+    public string Opponent { get; set; } = "";
     public int MatchDuration { get; set; }
 }

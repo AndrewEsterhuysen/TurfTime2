@@ -42,6 +42,13 @@
                             <TimePicker Style="{StaticResource PvTimePicker}" x:Name="ArriveTimePicker" PropertyChanged="OnFieldChanged" />
                         </Border>
                     </VerticalStackLayout>
+                    <VerticalStackLayout Spacing="4">
+                        <Label Style="{StaticResource PvBodyStrong}" Text="Opponent" />
+                        <Label Style="{StaticResource PvCaption}" Text="The team you are playing next" />
+                        <Border Style="{StaticResource PvField}">
+                            <Entry Style="{StaticResource PvEntry}" x:Name="OpponentEntry" Placeholder="Opposing team name" TextChanged="OnFieldChanged" />
+                        </Border>
+                    </VerticalStackLayout>
                     <VerticalStackLayout Spacing="2" Margin="0,4,0,0">
                         <Label Style="{StaticResource PvBodyStrong}" x:Name="ScheduleStatusLabel" FontSize="13" />
                         <Label Style="{StaticResource PvCaption}" x:Name="ScheduleUpdatedLabel" />
