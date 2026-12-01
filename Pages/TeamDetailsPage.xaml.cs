@@ -223,12 +223,7 @@ public partial class TeamDetailsPage : ContentPage
 	}
 
 	private static void CacheTeamClubPrefs(string teamId, string? clubId, string? clubName, string? kind = null)
-	{
-		if (string.IsNullOrWhiteSpace(teamId)) return;
-		Preferences.Set($"{teamId}_club_id", clubId ?? "");
-		Preferences.Set($"{teamId}_club_name", clubName ?? "");
-		Preferences.Set($"{teamId}_kind", ClubTeamNames.ResolveKind(kind, clubId));
-	}
+		=> ClubTeamClubSync.Cache(teamId, clubId, clubName, kind);
 
 	private static void CacheTeamAgePrefs(string teamId, string ageGroup, int season)
 	{
@@ -851,6 +846,7 @@ public partial class TeamDetailsPage : ContentPage
 		{
 			// Same team re-selected: still refresh cloud role (e.g. just promoted).
 			var refreshed = await RefreshMyRoleFromCloudAsync(selectedTeam.TeamId);
+			await ClubTeamClubSync.BackfillAsync(selectedTeam.TeamId);
 			await MaybeRegisterManagedClubForTeamAsync(selectedTeam.TeamId);
 			RefreshManagedClubPicker();
 			LoadCurrentTeam();
@@ -879,6 +875,7 @@ public partial class TeamDetailsPage : ContentPage
 
 		SyncTeamIdToLocalStorage(selectedTeam.TeamId);
 		RefreshAppShellMenu();
+		await ClubTeamClubSync.BackfillAsync(selectedTeam.TeamId);
 		await MaybeRegisterManagedClubForTeamAsync(selectedTeam.TeamId);
 		RefreshManagedClubPicker();
 
