@@ -11,7 +11,7 @@ public sealed class TeamDetailsDocService : ITeamDetailsDocService
     private const string FirebaseProjectId = "turf-timer";
     private const string LastModifiedField = "lastModifiedUtc";
     private const string UpdatedByUidField = "updatedByUid";
-    private static readonly HttpClient RestHttp = new();
+    private static readonly HttpClient RestHttp = new() { Timeout = ClubPlayersTile.RestTimeout };
 
     private readonly IFirebaseAuthService _auth;
     private readonly IFirebaseFirestore _db;
