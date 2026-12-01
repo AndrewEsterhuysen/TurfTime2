@@ -1153,7 +1153,15 @@ public partial class ChatPage : ContentPage
 			retryButton.Clicked += OnImageRetryClicked;
 
 		// FromStream often stays blank in an iOS CollectionView. Prefer a file.
-		var previewFile = ResolveChatPreviewFile(msg);
+		string? previewFile = null;
+		try
+		{
+			previewFile = ResolveChatPreviewFile(msg);
+		}
+		catch (Exception ex)
+		{
+			System.Diagnostics.Debug.WriteLine($"[Chat] Preview file: {ex.Message}");
+		}
 		photo.Source = !string.IsNullOrEmpty(previewFile)
 			? ImageSource.FromFile(previewFile)
 			: null;
@@ -1216,7 +1224,15 @@ public partial class ChatPage : ContentPage
 	{
 		if (sender is not Button btn || btn.BindingContext is not ChatMessage msg)
 			return;
-		await RetryImageSendAsync(msg);
+		try
+		{
+			await RetryImageSendAsync(msg);
+		}
+		catch (Exception ex)
+		{
+			System.Diagnostics.Debug.WriteLine($"[Chat] Retry image: {ex.Message}");
+			await DisplayAlert("Chat", ImageSendErrorMessage(ex), "OK");
+		}
 	}
 
 	private async void OnCameraClicked(object? sender, EventArgs e)
@@ -1399,13 +1415,30 @@ public partial class ChatPage : ContentPage
 			PendingFullJpeg = payload.FullJpeg,
 			PendingThumbJpeg = payload.ThumbJpeg
 		};
-		if (_cache is not null && !string.IsNullOrWhiteSpace(optimistic.ThumbPath))
-			optimistic.LocalPreviewPath = _cache.Put(optimistic.ThumbPath, payload.ThumbJpeg);
+		try
+		{
+			if (_cache is not null && !string.IsNullOrWhiteSpace(optimistic.ThumbPath))
+				optimistic.LocalPreviewPath = _cache.Put(optimistic.ThumbPath, payload.ThumbJpeg);
+		}
+		catch (Exception ex)
+		{
+			System.Diagnostics.Debug.WriteLine($"[Chat] Cache preview: {ex.Message}");
+		}
 		_messages.Add(optimistic);
 		RebuildList();
 		ScrollMessagesToEnd(animate: true);
 
-		await CompleteImageSendAsync(optimistic, displayName, options);
+		try
+		{
+			await CompleteImageSendAsync(optimistic, displayName, options);
+		}
+		catch (Exception ex)
+		{
+			optimistic.UploadState = ChatUploadState.Failed;
+			RebuildList();
+			System.Diagnostics.Debug.WriteLine($"[Chat] Enqueue image: {ex.GetType().FullName}: {ex.Message}");
+			await DisplayAlert("Chat", ImageSendErrorMessage(ex), "OK");
+		}
 	}
 
 	private async Task CompleteImageSendAsync(ChatMessage msg, string displayName, ChatSendOptions? options)

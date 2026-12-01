@@ -22,8 +22,8 @@ public sealed class FirebaseStorageService : IFirebaseStorageService
     }
 
     public static string EncodeObjectPath(string objectPath) => FirebaseStorageUrls.EncodeObjectPath(objectPath);
-    public static string BuildUploadUrl(string objectPath) => BuildUploadUrl(objectPath);
-    public static string BuildDownloadUrl(string objectPath) => BuildDownloadUrl(objectPath);
+    public static string BuildUploadUrl(string objectPath) => FirebaseStorageUrls.BuildUploadUrl(objectPath);
+    public static string BuildDownloadUrl(string objectPath) => FirebaseStorageUrls.BuildDownloadUrl(objectPath);
 
     public async Task UploadAsync(
         string objectPath,
@@ -51,7 +51,7 @@ public sealed class FirebaseStorageService : IFirebaseStorageService
             return;
         }
 
-        var url = BuildUploadUrl(objectPath);
+        var url = FirebaseStorageUrls.BuildUploadUrl(objectPath);
 
         progress?.Report(0);
         using var content = new ByteArrayContent(data);
@@ -92,7 +92,7 @@ public sealed class FirebaseStorageService : IFirebaseStorageService
             return null;
 
         var idToken = await GetIdTokenAsync().ConfigureAwait(false);
-        var url = BuildDownloadUrl(objectPath);
+        var url = FirebaseStorageUrls.BuildDownloadUrl(objectPath);
 
         using var req = new HttpRequestMessage(HttpMethod.Get, url);
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", idToken);

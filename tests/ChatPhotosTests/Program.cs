@@ -175,6 +175,25 @@ if (File.Exists(fontPath))
     var cmap = ReadTtfBmpCmap(fontPath);
     Check(cmap.Contains(0xE412), "icon font contains U+E412 photo_camera");
     Check(cmap.Contains(0xE413), "icon font contains U+E413 photo_library");
+
+// Guard against a self-recursive wrapper like
+// BuildUploadUrl(string objectPath) => BuildUploadUrl(objectPath);
+// which overflowed the stack on TestFlight 82 as soon as a photo upload began.
+var serviceSrc = Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), "Services", "FirebaseStorageService.cs"));
+if (!File.Exists(serviceSrc))
+    serviceSrc = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "Services", "FirebaseStorageService.cs"));
+Check(File.Exists(serviceSrc), "FirebaseStorageService.cs is next to the project");
+if (File.Exists(serviceSrc))
+{
+    var src = File.ReadAllText(serviceSrc);
+    Check(!src.Contains("string BuildUploadUrl(string objectPath) => BuildUploadUrl(objectPath)", StringComparison.Ordinal),
+        "BuildUploadUrl does not recurse on itself");
+    Check(!src.Contains("string BuildDownloadUrl(string objectPath) => BuildDownloadUrl(objectPath)", StringComparison.Ordinal),
+        "BuildDownloadUrl does not recurse on itself");
+    Check(src.Contains("FirebaseStorageUrls.BuildUploadUrl", StringComparison.Ordinal)
+          && src.Contains("FirebaseStorageUrls.BuildDownloadUrl", StringComparison.Ordinal),
+        "upload and download URLs go through FirebaseStorageUrls");
+}
 }
 
 
