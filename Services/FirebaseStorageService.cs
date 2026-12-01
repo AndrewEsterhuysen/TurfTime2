@@ -10,8 +10,8 @@ namespace TurfTime2.Services;
 public sealed class FirebaseStorageService : IFirebaseStorageService
 {
     // Default bucket named in GoogleService-Info.plist / google-services.json.
-    // Not provisioned yet — uploads will 404 until Andrew enables Storage.
-    public const string Bucket = "turf-timer.firebasestorage.app";
+    public const string Bucket = FirebaseStorageUrls.Bucket;
+    public const string IfGenerationMatchHeader = FirebaseStorageUrls.IfGenerationMatchHeader;
 
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(60) };
     private readonly IFirebaseAuthService _auth;
@@ -20,6 +20,10 @@ public sealed class FirebaseStorageService : IFirebaseStorageService
     {
         _auth = auth;
     }
+
+    public static string EncodeObjectPath(string objectPath) => FirebaseStorageUrls.EncodeObjectPath(objectPath);
+    public static string BuildUploadUrl(string objectPath) => BuildUploadUrl(objectPath);
+    public static string BuildDownloadUrl(string objectPath) => BuildDownloadUrl(objectPath);
 
     public async Task UploadAsync(
         string objectPath,
@@ -36,8 +40,18 @@ public sealed class FirebaseStorageService : IFirebaseStorageService
             throw new InvalidOperationException($"Image is too large to upload ({data.Length} bytes).");
 
         var idToken = await GetIdTokenAsync().ConfigureAwait(false);
-        var url =
-            $"https://firebasestorage.googleapis.com/v0/b/{Bucket}/o?name={Uri.EscapeDataString(objectPath)}";
+
+        // The Firebase v0 REST API ignores x-goog-if-generation-match, so the
+        // real no-overwrite guard is a metadata GET first. If the object already
+        // exists (e.g. a retry after a partial send), skip rather than replace.
+        if (await ObjectExistsAsync(objectPath, idToken, cancellationToken).ConfigureAwait(false))
+        {
+            System.Diagnostics.Debug.WriteLine($"[Storage] skip existing {objectPath}");
+            progress?.Report(1);
+            return;
+        }
+
+        var url = BuildUploadUrl(objectPath);
 
         progress?.Report(0);
         using var content = new ByteArrayContent(data);
@@ -46,6 +60,8 @@ public sealed class FirebaseStorageService : IFirebaseStorageService
 
         using var req = new HttpRequestMessage(HttpMethod.Post, url) { Content = content };
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", idToken);
+        // Only create; do not replace an existing object at this path.
+        req.Headers.TryAddWithoutValidation(IfGenerationMatchHeader, "0");
 
         using var resp = await Http.SendAsync(req, cancellationToken).ConfigureAwait(false);
         var body = await resp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
@@ -76,8 +92,7 @@ public sealed class FirebaseStorageService : IFirebaseStorageService
             return null;
 
         var idToken = await GetIdTokenAsync().ConfigureAwait(false);
-        var encoded = Uri.EscapeDataString(objectPath);
-        var url = $"https://firebasestorage.googleapis.com/v0/b/{Bucket}/o/{encoded}?alt=media";
+        var url = BuildDownloadUrl(objectPath);
 
         using var req = new HttpRequestMessage(HttpMethod.Get, url);
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", idToken);
@@ -94,11 +109,23 @@ public sealed class FirebaseStorageService : IFirebaseStorageService
 
         if (!resp.IsSuccessStatusCode)
         {
+            var text = System.Text.Encoding.UTF8.GetString(bytes);
             throw new InvalidOperationException(
-                $"Storage download {(int)resp.StatusCode}: {TrimBody(System.Text.Encoding.UTF8.GetString(bytes))}");
+                $"Storage download {(int)resp.StatusCode}: {TrimBody(text)}");
         }
 
         return bytes;
+    }
+
+    private async Task<bool> ObjectExistsAsync(
+        string objectPath, string idToken, CancellationToken cancellationToken)
+    {
+        var url = FirebaseStorageUrls.BuildMetadataUrl(objectPath);
+        using var req = new HttpRequestMessage(HttpMethod.Get, url);
+        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", idToken);
+        using var resp = await Http.SendAsync(req, cancellationToken).ConfigureAwait(false);
+        FirestoreUsageMeter.RecordRest("GET", url, 0);
+        return resp.IsSuccessStatusCode;
     }
 
     private async Task<string> GetIdTokenAsync()

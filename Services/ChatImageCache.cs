@@ -51,7 +51,31 @@ public sealed class ChatImageCache : IChatImageCache
         }
     }
 
-    private static string CachePath(string objectPath)
+    public string? GetExistingPath(string? objectPath)
+    {
+        if (string.IsNullOrWhiteSpace(objectPath))
+            return null;
+        var dest = CachePath(objectPath);
+        return File.Exists(dest) && new FileInfo(dest).Length > 0 ? dest : null;
+    }
+
+    public string Put(string objectPath, byte[] jpeg)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(objectPath);
+        if (jpeg is null || jpeg.Length == 0)
+            throw new ArgumentException("JPEG data is empty.", nameof(jpeg));
+
+        var dest = CachePath(objectPath);
+        var dir = Path.GetDirectoryName(dest);
+        if (!string.IsNullOrEmpty(dir))
+            Directory.CreateDirectory(dir);
+        var tmp = dest + ".tmp";
+        File.WriteAllBytes(tmp, jpeg);
+        File.Move(tmp, dest, overwrite: true);
+        return dest;
+    }
+
+    public static string CachePath(string objectPath)
     {
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(objectPath)))
             .ToLowerInvariant();
