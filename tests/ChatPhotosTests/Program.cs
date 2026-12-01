@@ -114,15 +114,23 @@ Check(!parsedText.HasImage && parsedText.Text == "hello" && parsedText.PreviewTe
 var deleted = new ChatMessage { IsDeleted = true, Text = "x", ImagePath = "p" };
 Check(deleted.PreviewText == "Deleted message", "deleted preview");
 
-// Storage URLs: path slashes must be %2F and live in the query string, not the path.
+// Storage URLs: path slashes must be %2F. Uploads/metadata use ?name=;
+// downloads use the official /o/{encodedPath}?alt=media form.
 var objectPath = "teams/zz-test-under-10-green-zz-test-lambton-l-zcitv2/chat/uid_guid/thumb.jpg";
 var encoded = FirebaseStorageUrls.EncodeObjectPath(objectPath);
 Check(encoded.Contains("%2F", StringComparison.Ordinal), "object path encodes slashes as %2F");
 Check(!encoded.Contains('/'), "encoded object path has no raw slash");
 var download = FirebaseStorageUrls.BuildDownloadUrl(objectPath);
-Check(download.Contains("/o?name=", StringComparison.Ordinal) && download.Contains("alt=media", StringComparison.Ordinal),
-    "download URL uses name query + alt=media");
-Check(!download.Contains("/o/teams/", StringComparison.Ordinal), "download URL does not put slashes in the path");
+Check(download.Contains($"/o/{encoded}?alt=media", StringComparison.Ordinal),
+    "download URL is /o/{encoded}?alt=media");
+Check(!download.Contains("/o?name=", StringComparison.Ordinal), "download URL does not use the upload name query");
+Check(!download.Contains("/o/teams/", StringComparison.Ordinal), "download URL does not put raw slashes in the path");
+var requestUri = FirebaseStorageUrls.CreateRequestUri(download);
+Check(requestUri.OriginalString.Contains("%2F", StringComparison.Ordinal)
+      && requestUri.AbsoluteUri.Contains("%2F", StringComparison.Ordinal),
+    "request URI keeps encoded slashes");
+Check(FirebaseStorageUrls.IsJpeg([0xFF, 0xD8, 0xFF, 0xE0]), "JPEG magic is recognized");
+Check(!FirebaseStorageUrls.IsJpeg("{}"u8.ToArray()), "JSON is not treated as JPEG");
 var upload = FirebaseStorageUrls.BuildUploadUrl(objectPath);
 Check(upload.Contains("/o?name=", StringComparison.Ordinal) && upload.Contains(encoded, StringComparison.Ordinal),
     "upload URL uses name query with encoded path");
@@ -196,6 +204,26 @@ if (File.Exists(serviceSrc))
 }
 }
 
+
+// The chat photo Grid must not start hidden. The Border already controls
+// visibility; IsVisible=false on the Grid left a reserved empty square and
+// no picture on TestFlight 81-83, even when the JPEG was cached on disk.
+var chatSrc = Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), "Pages", "ChatPage.xaml.cs"));
+if (!File.Exists(chatSrc))
+    chatSrc = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "Pages", "ChatPage.xaml.cs"));
+Check(File.Exists(chatSrc), "ChatPage.xaml.cs is next to the project");
+if (File.Exists(chatSrc))
+{
+    var src = File.ReadAllText(chatSrc);
+    var idx = src.IndexOf("var imageHost = new Grid", StringComparison.Ordinal);
+    Check(idx >= 0, "ChatPage creates imageHost grid");
+    if (idx >= 0)
+    {
+        var snippet = src.Substring(idx, Math.Min(280, src.Length - idx));
+        Check(!snippet.Contains("IsVisible = false", StringComparison.Ordinal),
+            "imageHost grid does not start hidden");
+    }
+}
 
 Console.WriteLine(fails == 0 ? "ALL PASS" : $"{fails} FAILED");
 return fails;

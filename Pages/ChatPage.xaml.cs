@@ -494,9 +494,11 @@ public partial class ChatPage : ContentPage
 		replyStack.Children.Add(replyText);
 		replyQuote.Content = replyStack;
 
+		// Visibility is controlled by imageBorder. This Grid must stay visible;
+		// hiding it (TestFlight 81-83) reserved a blank square and never showed
+		// the photo, even when the JPEG was already cached on disk.
 		var imageHost = new Grid
 		{
-			IsVisible = false,
 			HeightRequest = 180
 		};
 		var placeholder = new BoxView();
@@ -1124,6 +1126,8 @@ public partial class ChatPage : ContentPage
 		if (!msg.HasImage)
 		{
 			imageBorder.IsVisible = false;
+			if (imageBorder.Content is VisualElement hostOff)
+				hostOff.IsVisible = false;
 			photo.Source = null;
 			spinner.IsVisible = false;
 			spinner.IsRunning = false;
@@ -1135,6 +1139,8 @@ public partial class ChatPage : ContentPage
 
 		imageBorder.BindingContext = msg;
 		imageBorder.IsVisible = true;
+		if (imageBorder.Content is VisualElement host)
+			host.IsVisible = true;
 		var height = 180.0;
 		if (msg.ImageWidth > 0 && msg.ImageHeight > 0)
 			height = Math.Clamp(220.0 * msg.ImageHeight / msg.ImageWidth, 80, 280);
@@ -1165,6 +1171,12 @@ public partial class ChatPage : ContentPage
 		photo.Source = !string.IsNullOrEmpty(previewFile)
 			? ImageSource.FromFile(previewFile)
 			: null;
+		var previewInfo = string.IsNullOrEmpty(previewFile)
+			? "none"
+			: $"exists={File.Exists(previewFile)} size={(File.Exists(previewFile) ? new FileInfo(previewFile).Length : 0)} path={previewFile}";
+		var hostVisible = imageBorder.Content is VisualElement hv && hv.IsVisible;
+		FirebaseStorageService.ChatPhotoTrace(
+			$"bind {msg.Id} hasImage={msg.HasImage} borderVis={imageBorder.IsVisible} hostVis={hostVisible} source={(photo.Source is null ? "null" : "FromFile")} preview={previewInfo} thumb={msg.ThumbPath}");
 
 		photo.GestureRecognizers.Clear();
 		if (!sending && !failed)
@@ -1202,6 +1214,13 @@ public partial class ChatPage : ContentPage
 			    && !string.IsNullOrEmpty(local))
 			{
 				photo.Source = ImageSource.FromFile(local);
+				FirebaseStorageService.ChatPhotoTrace(
+					$"assigned thumb {messageId} exists={File.Exists(local)} size={(File.Exists(local) ? new FileInfo(local).Length : 0)} path={local}");
+			}
+			else
+			{
+				FirebaseStorageService.ChatPhotoTrace(
+					$"skip assign {messageId} sourceNull={photo.Source is null} local={local} exists={!string.IsNullOrEmpty(local) && File.Exists(local)}");
 			}
 			if (imageBorder.BindingContext is ChatMessage still
 			    && still.UploadState != ChatUploadState.Sending)
