@@ -1,3 +1,4 @@
+using TurfTime2.Helpers;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -19,22 +20,24 @@ public sealed class ChatImageCache : IChatImageCache
             return null;
 
         var dest = CachePath(objectPath);
-        if (File.Exists(dest) && new FileInfo(dest).Length > 0)
+        if (FirebaseStorageUrls.IsJpegFile(dest))
         {
             FirebaseStorageService.ChatPhotoTrace($"cache hit {objectPath} path={dest} size={new FileInfo(dest).Length}");
             return dest;
         }
+        EvictIfInvalid(dest, objectPath);
 
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            if (File.Exists(dest) && new FileInfo(dest).Length > 0)
+            if (FirebaseStorageUrls.IsJpegFile(dest))
                 return dest;
+            EvictIfInvalid(dest, objectPath);
 
             var bytes = await _storage.DownloadAsync(objectPath, cancellationToken).ConfigureAwait(false);
             FirebaseStorageService.ChatPhotoTrace(
                 $"cache download {objectPath} bytes={bytes?.Length ?? 0} dest={dest}");
-            if (bytes is null || bytes.Length == 0)
+            if (bytes is null || bytes.Length == 0 || !FirebaseStorageUrls.IsJpeg(bytes))
                 return null;
 
             var dir = Path.GetDirectoryName(dest);
@@ -63,14 +66,14 @@ public sealed class ChatImageCache : IChatImageCache
         if (string.IsNullOrWhiteSpace(objectPath))
             return null;
         var dest = CachePath(objectPath);
-        return File.Exists(dest) && new FileInfo(dest).Length > 0 ? dest : null;
+        return FirebaseStorageUrls.IsJpegFile(dest) ? dest : null;
     }
 
     public string Put(string objectPath, byte[] jpeg)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(objectPath);
-        if (jpeg is null || jpeg.Length == 0)
-            throw new ArgumentException("JPEG data is empty.", nameof(jpeg));
+        if (jpeg is null || jpeg.Length == 0 || !FirebaseStorageUrls.IsJpeg(jpeg))
+            throw new ArgumentException("JPEG data is empty or not a JPEG.", nameof(jpeg));
 
         var dest = CachePath(objectPath);
         var dir = Path.GetDirectoryName(dest);
@@ -80,6 +83,21 @@ public sealed class ChatImageCache : IChatImageCache
         File.WriteAllBytes(tmp, jpeg);
         File.Move(tmp, dest, overwrite: true);
         return dest;
+    }
+
+    private static void EvictIfInvalid(string dest, string objectPath)
+    {
+        if (!File.Exists(dest))
+            return;
+        try
+        {
+            File.Delete(dest);
+            FirebaseStorageService.ChatPhotoTrace($"cache evicted invalid {objectPath} path={dest}");
+        }
+        catch (Exception ex)
+        {
+            FirebaseStorageService.ChatPhotoTrace($"cache evict failed {objectPath}: {ex.Message}");
+        }
     }
 
     public static string CachePath(string objectPath)

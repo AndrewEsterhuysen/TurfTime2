@@ -37,4 +37,23 @@ public static class FirebaseStorageUrls
 
     public static bool IsJpeg(ReadOnlySpan<byte> bytes)
         => bytes.Length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xD8;
+
+    /// <summary>True when <paramref name="path"/> exists and starts with JPEG SOI bytes.</summary>
+    public static bool IsJpegFile(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+            return false;
+        try
+        {
+            if (new FileInfo(path).Length < 2)
+                return false;
+            using var fs = File.OpenRead(path);
+            Span<byte> magic = stackalloc byte[2];
+            return fs.Read(magic) == 2 && IsJpeg(magic);
+        }
+        catch
+        {
+            return false;
+        }
+    }
 }

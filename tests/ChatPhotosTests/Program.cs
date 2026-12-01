@@ -166,6 +166,46 @@ var other = new ChatMessage { Id = "someone-else" };
 ChatPhotoUi.PreserveLocalPreview([local], [other]);
 Check(other.LocalPreviewPath is null, "merge does not copy preview onto a different message");
 
+// Sender preview must land in the download cache, keyed by thumbPath, using the
+// uploaded thumb JPEG. A missing or non-JPEG LocalPreviewPath must not be treated
+// as a displayed image (that skipped the receiver download path on TestFlight 84).
+var jpeg = new byte[] { 0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46 };
+var cache = new MemoryThumbCache();
+var thumbPath = "teams/t/chat/uid_mid/thumb.jpg";
+var sender = new ChatMessage
+{
+    Id = "uid_mid",
+    ThumbPath = thumbPath,
+    ImagePath = "teams/t/chat/uid_mid/full.jpg",
+    LocalPreviewBytes = jpeg
+};
+var cached = ChatPhotoUi.EnsureThumbCache(cache, sender);
+Check(cached is not null && FirebaseStorageUrls.IsJpegFile(cached), "sender thumb JPEG is written to a cache file");
+Check(cache.GetExistingPath(thumbPath) == cached, "cache file is keyed by thumbPath");
+Check(sender.LocalPreviewPath == cached, "LocalPreviewPath points at the thumbPath cache file");
+Check(!ChatPhotoUi.ShouldDownloadThumb(cached), "valid cache file does not need a download");
+
+var stale = Path.Combine(cache.Root, "gone.jpg");
+var incoming = new ChatMessage
+{
+    Id = "uid_mid",
+    ThumbPath = thumbPath,
+    ImagePath = sender.ImagePath
+};
+ChatPhotoUi.PreserveLocalPreview([sender], [incoming]);
+incoming.LocalPreviewPath = stale;
+var afterMerge = ChatPhotoUi.EnsureThumbCache(cache, incoming);
+Check(afterMerge is not null && FirebaseStorageUrls.IsJpegFile(afterMerge),
+    "after the server snapshot, thumb bytes are rewritten into the thumbPath cache");
+Check(ChatPhotoUi.ShouldDownloadThumb(stale), "a missing preview path must fall back to download");
+
+var notJpeg = Path.Combine(cache.Root, "nope.jpg");
+File.WriteAllText(notJpeg, "this is not a jpeg");
+var bad = new ChatMessage { Id = "other", ThumbPath = "teams/t/chat/other/thumb.jpg", LocalPreviewPath = notJpeg };
+Check(ChatPhotoUi.EnsureThumbCache(cache, bad) is null, "a non-JPEG preview file is rejected");
+Check(ChatPhotoUi.ShouldDownloadThumb(notJpeg), "a non-JPEG preview must fall back to download");
+Check(FirebaseStorageUrls.IsJpegFile(null) is false, "IsJpegFile rejects a missing path");
+
 var cameraMsg = ChatPhotoUi.CameraErrorMessage(new InvalidOperationException("NSPhotoLibraryAddUsageDescription is required."));
 Check(cameraMsg.StartsWith("Could not take a photo.", StringComparison.Ordinal)
       && cameraMsg.Contains("NSPhotoLibraryAddUsageDescription", StringComparison.Ordinal),
@@ -284,4 +324,31 @@ static HashSet<int> ReadTtfBmpCmap(string path)
             cps.Add(cp);
     }
     return cps;
+}
+
+sealed class MemoryThumbCache : IChatImageCache
+{
+    public readonly string Root = Path.Combine(Path.GetTempPath(), "chatphoto-test-" + Guid.NewGuid().ToString("N"));
+
+    private string Dest(string objectPath)
+        => Path.Combine(Root, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(objectPath))).ToLowerInvariant() + ".jpg");
+
+    public string Put(string objectPath, byte[] jpeg)
+    {
+        Directory.CreateDirectory(Root);
+        var dest = Dest(objectPath);
+        File.WriteAllBytes(dest, jpeg);
+        return dest;
+    }
+
+    public string? GetExistingPath(string? objectPath)
+    {
+        if (string.IsNullOrWhiteSpace(objectPath))
+            return null;
+        var dest = Dest(objectPath);
+        return FirebaseStorageUrls.IsJpegFile(dest) ? dest : null;
+    }
+
+    public Task<string?> GetLocalPathAsync(string? objectPath, CancellationToken cancellationToken = default)
+        => Task.FromResult(GetExistingPath(objectPath));
 }
