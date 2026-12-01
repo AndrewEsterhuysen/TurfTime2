@@ -557,6 +557,17 @@ public partial class ChatPage : ContentPage
 		};
 		imageBorder.StrokeShape = new RoundRectangle { CornerRadius = 12 };
 
+		// If Bind ran before the iOS handler was attached, re-run the deferred
+		// thumb load once the Image has a platform view.
+		photo.HandlerChanged += (_, _) =>
+		{
+			if (photo.Handler is null)
+				return;
+			if (imageBorder.BindingContext is not ChatMessage attached || !attached.HasImage)
+				return;
+			_ = LoadChatThumbAsync(imageBorder, photo, spinner, attached.Id, attached.ThumbPath);
+		};
+
 		var textLabel = new Label { FontSize = 15, FontFamily = "Inter", LineBreakMode = LineBreakMode.WordWrap };
 
 		var timeLabel = new Label
@@ -1089,31 +1100,6 @@ public partial class ChatPage : ContentPage
 		}
 	}
 
-	private string? ResolveChatPreviewFile(ChatMessage msg)
-	{
-		if (!string.IsNullOrWhiteSpace(msg.LocalPreviewPath) && File.Exists(msg.LocalPreviewPath))
-			return msg.LocalPreviewPath;
-
-		if (_cache is not null)
-		{
-			var existing = _cache.GetExistingPath(msg.ThumbPath) ?? _cache.GetExistingPath(msg.ImagePath);
-			if (!string.IsNullOrEmpty(existing))
-			{
-				msg.LocalPreviewPath = existing;
-				return existing;
-			}
-
-			if (msg.LocalPreviewBytes is { Length: > 0 } && !string.IsNullOrWhiteSpace(msg.ThumbPath))
-			{
-				var put = _cache.Put(msg.ThumbPath, msg.LocalPreviewBytes);
-				msg.LocalPreviewPath = put;
-				return put;
-			}
-		}
-
-		return null;
-	}
-
 	private void BindChatImage(
 		ChatMessage msg,
 		Border imageBorder,
@@ -1158,25 +1144,26 @@ public partial class ChatPage : ContentPage
 		if (failed)
 			retryButton.Clicked += OnImageRetryClicked;
 
-		// FromStream often stays blank in an iOS CollectionView. Prefer a file.
+		// Write the uploaded thumb JPEG into the download cache (keyed by
+		// thumbPath). Do not assign ImageSource here: a synchronous FromFile
+		// in BindingContextChanged stays blank in an iOS CollectionView, and
+		// skipping the async load meant the sender never fell back to a download
+		// (TestFlight 84). Use the same deferred path as the receiver.
 		string? previewFile = null;
 		try
 		{
-			previewFile = ResolveChatPreviewFile(msg);
+			previewFile = ChatPhotoUi.EnsureThumbCache(_cache, msg);
 		}
 		catch (Exception ex)
 		{
 			System.Diagnostics.Debug.WriteLine($"[Chat] Preview file: {ex.Message}");
 		}
-		photo.Source = !string.IsNullOrEmpty(previewFile)
-			? ImageSource.FromFile(previewFile)
-			: null;
 		var previewInfo = string.IsNullOrEmpty(previewFile)
 			? "none"
-			: $"exists={File.Exists(previewFile)} size={(File.Exists(previewFile) ? new FileInfo(previewFile).Length : 0)} path={previewFile}";
+			: $"valid={FirebaseStorageUrls.IsJpegFile(previewFile)} size={(File.Exists(previewFile) ? new FileInfo(previewFile).Length : 0)} path={previewFile}";
 		var hostVisible = imageBorder.Content is VisualElement hv && hv.IsVisible;
 		FirebaseStorageService.ChatPhotoTrace(
-			$"bind {msg.Id} hasImage={msg.HasImage} borderVis={imageBorder.IsVisible} hostVis={hostVisible} source={(photo.Source is null ? "null" : "FromFile")} preview={previewInfo} thumb={msg.ThumbPath}");
+			$"bind {msg.Id} hasImage={msg.HasImage} borderVis={imageBorder.IsVisible} hostVis={hostVisible} preview={previewInfo} thumb={msg.ThumbPath}");
 
 		photo.GestureRecognizers.Clear();
 		if (!sending && !failed)
@@ -1190,13 +1177,14 @@ public partial class ChatPage : ContentPage
 			photo.GestureRecognizers.Add(tap);
 		}
 
-		if (photo.Source is null && _cache is not null)
+		if (_cache is not null)
 		{
-			spinner.IsVisible = true;
-			spinner.IsRunning = true;
-			var messageId = msg.Id;
-			var thumbPath = msg.ThumbPath;
-			_ = LoadChatThumbAsync(imageBorder, photo, spinner, messageId, thumbPath);
+			if (ChatPhotoUi.ShouldDownloadThumb(previewFile) || sending)
+			{
+				spinner.IsVisible = true;
+				spinner.IsRunning = true;
+			}
+			_ = LoadChatThumbAsync(imageBorder, photo, spinner, msg.Id, msg.ThumbPath);
 		}
 	}
 
@@ -1205,22 +1193,31 @@ public partial class ChatPage : ContentPage
 	{
 		if (_cache is null || string.IsNullOrWhiteSpace(thumbPath))
 			return;
-		var local = await _cache.GetLocalPathAsync(thumbPath);
-		await MainThread.InvokeOnMainThreadAsync(() =>
+
+		string? local = null;
+		if (imageBorder.BindingContext is ChatMessage currentBind)
+			local = ChatPhotoUi.EnsureThumbCache(_cache, currentBind);
+
+		if (ChatPhotoUi.ShouldDownloadThumb(local))
+			local = await _cache.GetLocalPathAsync(thumbPath);
+
+		await MainThread.InvokeOnMainThreadAsync(async () =>
 		{
+			// Yield so a CollectionView cell's Image handler can attach first.
+			await Task.Yield();
 			if (imageBorder.BindingContext is ChatMessage current
 			    && current.Id == messageId
-			    && photo.Source is null
-			    && !string.IsNullOrEmpty(local))
+			    && FirebaseStorageUrls.IsJpegFile(local))
 			{
+				photo.Source = null;
 				photo.Source = ImageSource.FromFile(local);
 				FirebaseStorageService.ChatPhotoTrace(
-					$"assigned thumb {messageId} exists={File.Exists(local)} size={(File.Exists(local) ? new FileInfo(local).Length : 0)} path={local}");
+					$"assigned thumb {messageId} exists={File.Exists(local)} size={(File.Exists(local) ? new FileInfo(local!).Length : 0)} path={local}");
 			}
 			else
 			{
 				FirebaseStorageService.ChatPhotoTrace(
-					$"skip assign {messageId} sourceNull={photo.Source is null} local={local} exists={!string.IsNullOrEmpty(local) && File.Exists(local)}");
+					$"skip assign {messageId} local={local} valid={FirebaseStorageUrls.IsJpegFile(local)}");
 			}
 			if (imageBorder.BindingContext is ChatMessage still
 			    && still.UploadState != ChatUploadState.Sending)

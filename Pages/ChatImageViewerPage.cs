@@ -19,9 +19,10 @@ public sealed class ChatImageViewerPage : ContentPage
             VerticalOptions = LayoutOptions.Fill
         };
 
-        if (!string.IsNullOrWhiteSpace(message.LocalPreviewPath) && File.Exists(message.LocalPreviewPath))
-            image.Source = ImageSource.FromFile(message.LocalPreviewPath);
-        else if (message.LocalPreviewBytes is { Length: > 0 })
+        var preview = ChatPhotoUi.EnsureThumbCache(cache, message);
+        if (FirebaseStorageUrls.IsJpegFile(preview))
+            image.Source = ImageSource.FromFile(preview);
+        else if (message.LocalPreviewBytes is { Length: > 0 } && FirebaseStorageUrls.IsJpeg(message.LocalPreviewBytes))
             image.Source = ImageSource.FromStream(() => new MemoryStream(message.LocalPreviewBytes));
 
         var spinner = new ActivityIndicator
@@ -70,7 +71,7 @@ public sealed class ChatImageViewerPage : ContentPage
         try
         {
             var thumbPath = await cache.GetLocalPathAsync(message.ThumbPath).ConfigureAwait(false);
-            if (thumbPath is not null && image.Source is null)
+            if (FirebaseStorageUrls.IsJpegFile(thumbPath) && image.Source is null)
             {
                 await MainThread.InvokeOnMainThreadAsync(() => image.Source = ImageSource.FromFile(thumbPath));
             }
