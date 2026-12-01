@@ -347,9 +347,11 @@ public partial class ChatPage : ContentPage
 			_teamId,
 			msgs => MainThread.BeginInvokeOnMainThread(() =>
 			{
-				var pending = _messages
+				var previous = _messages.ToList();
+				var pending = previous
 					.Where(m => m.UploadState is ChatUploadState.Sending or ChatUploadState.Failed)
 					.ToList();
+				ChatPhotoUi.PreserveLocalPreview(previous, msgs);
 				_messages.Clear();
 				foreach (var m in msgs)
 				{
@@ -366,7 +368,7 @@ public partial class ChatPage : ContentPage
 						continue;
 					_messages.Add(local);
 				}
-				_messages.Sort((a, b) => Nullable.Compare(a.Timestamp, b.Timestamp));
+								_messages.Sort((a, b) => Nullable.Compare(a.Timestamp, b.Timestamp));
 
 				RebuildList();
 				ChatBadgeHelper.UpdateFromMessages(_teamId, _messages);
@@ -1085,6 +1087,31 @@ public partial class ChatPage : ContentPage
 		}
 	}
 
+	private string? ResolveChatPreviewFile(ChatMessage msg)
+	{
+		if (!string.IsNullOrWhiteSpace(msg.LocalPreviewPath) && File.Exists(msg.LocalPreviewPath))
+			return msg.LocalPreviewPath;
+
+		if (_cache is not null)
+		{
+			var existing = _cache.GetExistingPath(msg.ThumbPath) ?? _cache.GetExistingPath(msg.ImagePath);
+			if (!string.IsNullOrEmpty(existing))
+			{
+				msg.LocalPreviewPath = existing;
+				return existing;
+			}
+
+			if (msg.LocalPreviewBytes is { Length: > 0 } && !string.IsNullOrWhiteSpace(msg.ThumbPath))
+			{
+				var put = _cache.Put(msg.ThumbPath, msg.LocalPreviewBytes);
+				msg.LocalPreviewPath = put;
+				return put;
+			}
+		}
+
+		return null;
+	}
+
 	private void BindChatImage(
 		ChatMessage msg,
 		Border imageBorder,
@@ -1125,12 +1152,11 @@ public partial class ChatPage : ContentPage
 		if (failed)
 			retryButton.Clicked += OnImageRetryClicked;
 
-		if (msg.LocalPreviewBytes is { Length: > 0 })
-			photo.Source = ImageSource.FromStream(() => new MemoryStream(msg.LocalPreviewBytes));
-		else if (!string.IsNullOrWhiteSpace(msg.LocalPreviewPath) && File.Exists(msg.LocalPreviewPath))
-			photo.Source = ImageSource.FromFile(msg.LocalPreviewPath);
-		else
-			photo.Source = null;
+		// FromStream often stays blank in an iOS CollectionView. Prefer a file.
+		var previewFile = ResolveChatPreviewFile(msg);
+		photo.Source = !string.IsNullOrEmpty(previewFile)
+			? ImageSource.FromFile(previewFile)
+			: null;
 
 		photo.GestureRecognizers.Clear();
 		if (!sending && !failed)
@@ -1197,6 +1223,20 @@ public partial class ChatPage : ContentPage
 	{
 		if (_chat is null || string.IsNullOrEmpty(_teamId) || _teamId.StartsWith("local_"))
 			return;
+
+		try
+		{
+			await MainThread.InvokeOnMainThreadAsync(TakeChatPhotoAsync);
+		}
+		catch (Exception ex)
+		{
+			System.Diagnostics.Debug.WriteLine($"[Chat] Camera: {ex.GetType().FullName}: {ex.Message}");
+			await DisplayAlert("Camera", ChatPhotoUi.CameraErrorMessage(ex), "OK");
+		}
+	}
+
+	private async Task TakeChatPhotoAsync()
+	{
 		if (!MediaPicker.Default.IsCaptureSupported)
 		{
 			await DisplayAlert("Camera", "This device cannot take a photo.", "OK");
@@ -1205,19 +1245,12 @@ public partial class ChatPage : ContentPage
 		if (!await EnsureChatCameraPermissionAsync())
 			return;
 
-		try
-		{
-			var photo = await MediaPicker.Default.CapturePhotoAsync();
-			if (photo is null)
-				return;
-			await SendPickedPhotosAsync([photo]);
-		}
-		catch (Exception ex)
-		{
-			System.Diagnostics.Debug.WriteLine($"[Chat] Camera: {ex.Message}");
-			await DisplayAlert("Camera", "Could not take a photo.", "OK");
-		}
+		var photo = await MediaPicker.Default.CapturePhotoAsync();
+		if (photo is null)
+			return;
+		await SendPickedPhotosAsync([photo]);
 	}
+
 
 	private async void OnGalleryClicked(object? sender, EventArgs e)
 	{
@@ -1366,6 +1399,8 @@ public partial class ChatPage : ContentPage
 			PendingFullJpeg = payload.FullJpeg,
 			PendingThumbJpeg = payload.ThumbJpeg
 		};
+		if (_cache is not null && !string.IsNullOrWhiteSpace(optimistic.ThumbPath))
+			optimistic.LocalPreviewPath = _cache.Put(optimistic.ThumbPath, payload.ThumbJpeg);
 		_messages.Add(optimistic);
 		RebuildList();
 		ScrollMessagesToEnd(animate: true);

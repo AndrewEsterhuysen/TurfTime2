@@ -114,5 +114,127 @@ Check(!parsedText.HasImage && parsedText.Text == "hello" && parsedText.PreviewTe
 var deleted = new ChatMessage { IsDeleted = true, Text = "x", ImagePath = "p" };
 Check(deleted.PreviewText == "Deleted message", "deleted preview");
 
+// Storage URLs: path slashes must be %2F and live in the query string, not the path.
+var objectPath = "teams/zz-test-under-10-green-zz-test-lambton-l-zcitv2/chat/uid_guid/thumb.jpg";
+var encoded = FirebaseStorageUrls.EncodeObjectPath(objectPath);
+Check(encoded.Contains("%2F", StringComparison.Ordinal), "object path encodes slashes as %2F");
+Check(!encoded.Contains('/'), "encoded object path has no raw slash");
+var download = FirebaseStorageUrls.BuildDownloadUrl(objectPath);
+Check(download.Contains("/o?name=", StringComparison.Ordinal) && download.Contains("alt=media", StringComparison.Ordinal),
+    "download URL uses name query + alt=media");
+Check(!download.Contains("/o/teams/", StringComparison.Ordinal), "download URL does not put slashes in the path");
+var upload = FirebaseStorageUrls.BuildUploadUrl(objectPath);
+Check(upload.Contains("/o?name=", StringComparison.Ordinal) && upload.Contains(encoded, StringComparison.Ordinal),
+    "upload URL uses name query with encoded path");
+Check(FirebaseStorageUrls.IfGenerationMatchHeader == "x-goog-if-generation-match",
+    "no-overwrite header is x-goog-if-generation-match");
+var meta = FirebaseStorageUrls.BuildMetadataUrl(objectPath);
+Check(meta.Contains("/o?name=", StringComparison.Ordinal) && !meta.Contains("alt=media", StringComparison.Ordinal),
+    "metadata URL uses name query without alt=media");
+
+// Listener merge must keep the sender's local preview after the server doc arrives.
+var local = new ChatMessage
+{
+    Id = "K7PG_preview",
+    ImagePath = "teams/t/chat/K7PG_preview/full.jpg",
+    ThumbPath = "teams/t/chat/K7PG_preview/thumb.jpg",
+    LocalPreviewPath = "/tmp/preview.jpg",
+    LocalPreviewBytes = [0xFF, 0xD8],
+    PendingThumbJpeg = [0x01],
+    UploadState = ChatUploadState.None
+};
+var fromServer = new ChatMessage
+{
+    Id = "K7PG_preview",
+    ImagePath = local.ImagePath,
+    ThumbPath = local.ThumbPath,
+    Text = ""
+};
+ChatPhotoUi.PreserveLocalPreview([local], [fromServer]);
+Check(fromServer.LocalPreviewPath == "/tmp/preview.jpg", "merge keeps LocalPreviewPath");
+Check(fromServer.LocalPreviewBytes is { Length: 2 }, "merge keeps LocalPreviewBytes");
+Check(fromServer.PendingThumbJpeg is { Length: 1 }, "merge keeps pending thumb");
+var other = new ChatMessage { Id = "someone-else" };
+ChatPhotoUi.PreserveLocalPreview([local], [other]);
+Check(other.LocalPreviewPath is null, "merge does not copy preview onto a different message");
+
+var cameraMsg = ChatPhotoUi.CameraErrorMessage(new InvalidOperationException("NSPhotoLibraryAddUsageDescription is required."));
+Check(cameraMsg.StartsWith("Could not take a photo.", StringComparison.Ordinal)
+      && cameraMsg.Contains("NSPhotoLibraryAddUsageDescription", StringComparison.Ordinal),
+    "camera popup includes the exception message");
+
+// Bundled icon font must contain the camera (U+E412) and library (U+E413) glyphs.
+var fontPath = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "Resources", "Fonts", "MaterialSymbolsRounded.ttf"));
+if (!File.Exists(fontPath))
+    fontPath = Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), "Resources", "Fonts", "MaterialSymbolsRounded.ttf"));
+if (!File.Exists(fontPath))
+    fontPath = Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), "..", "..", "Resources", "Fonts", "MaterialSymbolsRounded.ttf"));
+Check(File.Exists(fontPath), "MaterialSymbolsRounded.ttf is next to the project");
+if (File.Exists(fontPath))
+{
+    var cmap = ReadTtfBmpCmap(fontPath);
+    Check(cmap.Contains(0xE412), "icon font contains U+E412 photo_camera");
+    Check(cmap.Contains(0xE413), "icon font contains U+E413 photo_library");
+}
+
+
 Console.WriteLine(fails == 0 ? "ALL PASS" : $"{fails} FAILED");
 return fails;
+
+static HashSet<int> ReadTtfBmpCmap(string path)
+{
+    using var fs = File.OpenRead(path);
+    using var br = new BinaryReader(fs);
+    uint ReadU32() { var b = br.ReadBytes(4); if (BitConverter.IsLittleEndian) Array.Reverse(b); return BitConverter.ToUInt32(b, 0); }
+    ushort ReadU16() { var b = br.ReadBytes(2); if (BitConverter.IsLittleEndian) Array.Reverse(b); return BitConverter.ToUInt16(b, 0); }
+    fs.Position = 4;
+    var numTables = ReadU16();
+    fs.Position = 12;
+    uint cmapOffset = 0;
+    for (var i = 0; i < numTables; i++)
+    {
+        var tag = System.Text.Encoding.ASCII.GetString(br.ReadBytes(4));
+        br.ReadUInt32(); // checksum
+        var off = ReadU32();
+        br.ReadUInt32(); // length
+        if (tag == "cmap") cmapOffset = off;
+    }
+    var cps = new HashSet<int>();
+    if (cmapOffset == 0) return cps;
+    fs.Position = cmapOffset;
+    ReadU16();
+    var numSub = ReadU16();
+    uint fmt4 = 0;
+    for (var i = 0; i < numSub; i++)
+    {
+        var plat = ReadU16();
+        var enc = ReadU16();
+        var off = ReadU32();
+        if ((plat == 3 && enc == 1) || (plat == 0 && fmt4 == 0))
+            fmt4 = cmapOffset + off;
+    }
+    if (fmt4 == 0) return cps;
+    fs.Position = fmt4;
+    var format = ReadU16();
+    if (format != 4) return cps;
+    ReadU16(); ReadU16();
+    var segCountX2 = ReadU16();
+    var segCount = segCountX2 / 2;
+    ReadU16(); ReadU16(); ReadU16();
+    var endCodes = new ushort[segCount];
+    for (var i = 0; i < segCount; i++) endCodes[i] = ReadU16();
+    ReadU16();
+    var startCodes = new ushort[segCount];
+    for (var i = 0; i < segCount; i++) startCodes[i] = ReadU16();
+    var idDeltas = new ushort[segCount];
+    for (var i = 0; i < segCount; i++) idDeltas[i] = ReadU16();
+    var idRangeOffsets = new ushort[segCount];
+    var rangeOffPos = fs.Position;
+    for (var i = 0; i < segCount; i++) idRangeOffsets[i] = ReadU16();
+    for (var i = 0; i < segCount; i++)
+    {
+        for (int cp = startCodes[i]; cp <= endCodes[i]; cp++)
+            cps.Add(cp);
+    }
+    return cps;
+}

@@ -19,10 +19,10 @@ public sealed class ChatImageViewerPage : ContentPage
             VerticalOptions = LayoutOptions.Fill
         };
 
-        if (message.LocalPreviewBytes is { Length: > 0 })
-            image.Source = ImageSource.FromStream(() => new MemoryStream(message.LocalPreviewBytes));
-        else if (!string.IsNullOrWhiteSpace(message.LocalPreviewPath) && File.Exists(message.LocalPreviewPath))
+        if (!string.IsNullOrWhiteSpace(message.LocalPreviewPath) && File.Exists(message.LocalPreviewPath))
             image.Source = ImageSource.FromFile(message.LocalPreviewPath);
+        else if (message.LocalPreviewBytes is { Length: > 0 })
+            image.Source = ImageSource.FromStream(() => new MemoryStream(message.LocalPreviewBytes));
 
         var spinner = new ActivityIndicator
         {
