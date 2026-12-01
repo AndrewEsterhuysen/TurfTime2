@@ -20,7 +20,10 @@ public sealed class ChatImageCache : IChatImageCache
 
         var dest = CachePath(objectPath);
         if (File.Exists(dest) && new FileInfo(dest).Length > 0)
+        {
+            FirebaseStorageService.ChatPhotoTrace($"cache hit {objectPath} path={dest} size={new FileInfo(dest).Length}");
             return dest;
+        }
 
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -29,6 +32,8 @@ public sealed class ChatImageCache : IChatImageCache
                 return dest;
 
             var bytes = await _storage.DownloadAsync(objectPath, cancellationToken).ConfigureAwait(false);
+            FirebaseStorageService.ChatPhotoTrace(
+                $"cache download {objectPath} bytes={bytes?.Length ?? 0} dest={dest}");
             if (bytes is null || bytes.Length == 0)
                 return null;
 
@@ -38,6 +43,8 @@ public sealed class ChatImageCache : IChatImageCache
             var tmp = dest + ".tmp";
             await File.WriteAllBytesAsync(tmp, bytes, cancellationToken).ConfigureAwait(false);
             File.Move(tmp, dest, overwrite: true);
+            FirebaseStorageService.ChatPhotoTrace(
+                $"cache wrote {dest} exists={File.Exists(dest)} size={new FileInfo(dest).Length}");
             return dest;
         }
         catch (Exception ex)

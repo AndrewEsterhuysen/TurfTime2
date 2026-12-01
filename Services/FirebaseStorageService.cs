@@ -58,7 +58,7 @@ public sealed class FirebaseStorageService : IFirebaseStorageService
         content.Headers.ContentType = new MediaTypeHeaderValue(
             string.IsNullOrWhiteSpace(contentType) ? "application/octet-stream" : contentType);
 
-        using var req = new HttpRequestMessage(HttpMethod.Post, url) { Content = content };
+        using var req = new HttpRequestMessage(HttpMethod.Post, FirebaseStorageUrls.CreateRequestUri(url)) { Content = content };
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", idToken);
         // Only create; do not replace an existing object at this path.
         req.Headers.TryAddWithoutValidation(IfGenerationMatchHeader, "0");
@@ -93,19 +93,51 @@ public sealed class FirebaseStorageService : IFirebaseStorageService
 
         var idToken = await GetIdTokenAsync().ConfigureAwait(false);
         var url = FirebaseStorageUrls.BuildDownloadUrl(objectPath);
+        try
+        {
+            var bytes = await DownloadBytesAsync(url, idToken, objectPath, cancellationToken).ConfigureAwait(false);
+            if (FirebaseStorageUrls.IsJpeg(bytes))
+                return bytes;
+        }
+        catch (Exception ex)
+        {
+            ChatPhotoTrace($"official download failed for {objectPath}: {ex.Message}");
+        }
 
-        using var req = new HttpRequestMessage(HttpMethod.Get, url);
+        // If the path form was unescaped on device (404 / non-image), try the
+        // query form as a last resort. Never cache a non-JPEG body.
+        var fallback = FirebaseStorageUrls.BuildUploadUrl(objectPath) + "&alt=media";
+        ChatPhotoTrace($"retrying download with name query for {objectPath}");
+        var retry = await DownloadBytesAsync(fallback, idToken, objectPath, cancellationToken).ConfigureAwait(false);
+        if (FirebaseStorageUrls.IsJpeg(retry))
+            return retry;
+
+        ChatPhotoTrace($"download not jpeg for {objectPath}, giving up");
+        return null;
+    }
+
+    private async Task<byte[]?> DownloadBytesAsync(
+        string url, string idToken, string objectPath, CancellationToken cancellationToken)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Get, FirebaseStorageUrls.CreateRequestUri(url));
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", idToken);
 
         using var resp = await Http.SendAsync(req, cancellationToken).ConfigureAwait(false);
+        var contentType = resp.Content.Headers.ContentType?.ToString() ?? "";
         if (resp.StatusCode == HttpStatusCode.NotFound)
         {
             FirestoreUsageMeter.RecordRest("GET", url, 0);
+            ChatPhotoTrace($"download 404 {objectPath} url={url}");
             return null;
         }
 
         var bytes = await resp.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
         FirestoreUsageMeter.RecordRest("GET", url, bytes.Length);
+        var magic = bytes.Length >= 4
+            ? Convert.ToHexString(bytes.AsSpan(0, 4))
+            : Convert.ToHexString(bytes);
+        ChatPhotoTrace(
+            $"download {(int)resp.StatusCode} {objectPath} type={contentType} bytes={bytes.Length} magic={magic} url={url}");
 
         if (!resp.IsSuccessStatusCode)
         {
@@ -114,14 +146,28 @@ public sealed class FirebaseStorageService : IFirebaseStorageService
                 $"Storage download {(int)resp.StatusCode}: {TrimBody(text)}");
         }
 
+        if (!FirebaseStorageUrls.IsJpeg(bytes))
+        {
+            var preview = System.Text.Encoding.UTF8.GetString(bytes, 0, Math.Min(bytes.Length, 180));
+            ChatPhotoTrace($"download body is not jpeg: {preview}");
+            return null;
+        }
+
         return bytes;
+    }
+
+    internal static void ChatPhotoTrace(string message)
+    {
+        var line = "[ChatPhoto] " + message;
+        System.Diagnostics.Debug.WriteLine(line);
+        Console.WriteLine(line);
     }
 
     private async Task<bool> ObjectExistsAsync(
         string objectPath, string idToken, CancellationToken cancellationToken)
     {
         var url = FirebaseStorageUrls.BuildMetadataUrl(objectPath);
-        using var req = new HttpRequestMessage(HttpMethod.Get, url);
+        using var req = new HttpRequestMessage(HttpMethod.Get, FirebaseStorageUrls.CreateRequestUri(url));
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", idToken);
         using var resp = await Http.SendAsync(req, cancellationToken).ConfigureAwait(false);
         FirestoreUsageMeter.RecordRest("GET", url, 0);
