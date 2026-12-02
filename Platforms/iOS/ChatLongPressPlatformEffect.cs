@@ -3,9 +3,6 @@ using UIKit;
 using Microsoft.Maui.Controls.Platform;
 using TurfTime2.Helpers;
 
-[assembly: ResolutionGroupName(ChatLongPressEffect.ResolutionGroup)]
-[assembly: ExportEffect(typeof(TurfTime2.Platforms.iOS.ChatLongPressPlatformEffect), ChatLongPressEffect.EffectUniqueName)]
-
 namespace TurfTime2.Platforms.iOS;
 
 /// <summary>

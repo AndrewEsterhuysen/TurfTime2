@@ -4,9 +4,6 @@ using Microsoft.Maui.Controls.Platform;
 using TurfTime2.Helpers;
 using AView = Android.Views.View;
 
-[assembly: ResolutionGroupName(ChatLongPressEffect.ResolutionGroup)]
-[assembly: ExportEffect(typeof(TurfTime2.ChatLongPressPlatformEffect), ChatLongPressEffect.EffectUniqueName)]
-
 namespace TurfTime2;
 
 /// <summary>

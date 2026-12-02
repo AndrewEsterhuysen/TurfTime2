@@ -354,6 +354,9 @@ if (File.Exists(chatSrc))
             "iOS chat long-press effect is registered");
         Check(m.Contains("effects.Add<Helpers.ChatLongPressEffect, TurfTime2.ChatLongPressPlatformEffect>()", StringComparison.Ordinal),
             "Android chat long-press effect is registered");
+        var effSrc = File.ReadAllText(Path.GetFullPath(Path.Combine(Path.GetDirectoryName(mauiSrc)!, "Helpers", "ChatLongPressEffect.cs")));
+        Check(!effSrc.Contains(": base(EffectId)", StringComparison.Ordinal),
+            "ChatLongPressEffect uses the type-mapped constructor, not the legacy effect id");
         Check(m.Contains("MarshalManagedException", StringComparison.Ordinal) && m.Contains("SaveCrash(", StringComparison.Ordinal),
             "UIKit-marshalled managed exceptions are saved for the next launch");
     }
