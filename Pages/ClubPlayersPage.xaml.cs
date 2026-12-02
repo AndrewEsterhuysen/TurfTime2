@@ -76,7 +76,7 @@ public partial class ClubPlayersPage : ContentPage
                 ListCard.IsVisible = AddButton.IsVisible = AddCard.IsVisible = false;
                 ShowNotice(_access.Reachable
                         ? "Only club admins and coaches can see the club player list."
-                        : "Couldn't reach the server. Check your connection and try again.",
+                        : (_access.Error ?? ClubPlayersTile.UnreachableMessage),
                     retry: !_access.Reachable);
                 return;
             }
@@ -99,7 +99,8 @@ public partial class ClubPlayersPage : ContentPage
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"[ClubPlayersPage] Load: {ex.Message}");
-            ShowNotice("Couldn't load players. Check your connection and try again.", retry: true);
+            if (version != _loadVersion) return;
+            ShowNotice(ClubPlayersTile.MessageForUnreachable(ex), retry: true);
         }
         finally
         {

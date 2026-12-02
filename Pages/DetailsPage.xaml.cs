@@ -1,3 +1,6 @@
+using TurfTime2.Helpers;
+using TurfTime2.Services;
+
 namespace TurfTime2;
 
 public partial class DetailsPage : ContentPage
@@ -21,10 +24,32 @@ public partial class DetailsPage : ContentPage
         LocationCard.IsVisible = shared;
         KitCard.IsVisible = shared;
         DutiesCard.IsVisible = shared;
+        // Do not wait for the nominations settings GET before showing Club Players —
+        // a stall on that call used to leave the tile hidden for up to the HTTP timeout.
+        NominationsCard.IsVisible = shared && TeamNominationsOptions.ShowDetailsTile();
+        _ = RefreshNominationsCardAsync();
+        ClubTeamClubSync.CurrentTeamClubChanged -= OnCurrentTeamClubChanged;
+        ClubTeamClubSync.CurrentTeamClubChanged += OnCurrentTeamClubChanged;
+        await RefreshClubPlayersCardAsync(shared);
+    }
+
+    protected override void OnDisappearing()
+    {
+        ClubTeamClubSync.CurrentTeamClubChanged -= OnCurrentTeamClubChanged;
+        base.OnDisappearing();
+    }
+
+    private void OnCurrentTeamClubChanged(object? sender, EventArgs e)
+    {
+        MainThread.BeginInvokeOnMainThread(() =>
+            _ = RefreshClubPlayersCardAsync(DetailsCloudSync.IsSharedTeam()));
+    }
+
+    private async Task RefreshNominationsCardAsync()
+    {
         try { await TeamNominationsOptions.RefreshAsync(); }
         catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[Details] Nominations setting: {ex.Message}"); }
-        NominationsCard.IsVisible = shared && TeamNominationsOptions.ShowDetailsTile();
-        await RefreshClubPlayersCardAsync(shared);
+        NominationsCard.IsVisible = DetailsCloudSync.IsSharedTeam() && TeamNominationsOptions.ShowDetailsTile();
     }
 
     /// <summary>
@@ -33,18 +58,37 @@ public partial class DetailsPage : ContentPage
     /// </summary>
     private async Task RefreshClubPlayersCardAsync(bool shared)
     {
-        var clubId = ClubPlayersPage.CurrentClubId();
-        if (!shared || string.IsNullOrWhiteSpace(clubId))
+        if (!shared)
         {
             ClubPlayersCard.IsVisible = false;
             return;
         }
 
-        var teamAdmin = string.Equals(Preferences.Get("user_role", "member"), "admin", StringComparison.OrdinalIgnoreCase);
-        var cacheKey = $"club_role_{clubId}";
-        var cachedClubRole = Preferences.Get(cacheKey, string.Empty);
-        ClubPlayersCard.IsVisible = teamAdmin || cachedClubRole is "owner" or "admin";
-        if (teamAdmin) return;
+        ApplyClubPlayersCardFromPrefs(shared);
+
+        var teamId = Preferences.Get("team_id", string.Empty);
+        var hadClub = !string.IsNullOrWhiteSpace(ClubPlayersPage.CurrentClubId());
+        try
+        {
+            // Await the backfill when club_id is missing so the tile can appear in place.
+            // When it is already cached, refresh in the background; a change raises
+            // CurrentTeamClubChanged and re-runs this method.
+            if (hadClub)
+                _ = ClubTeamClubSync.BackfillAsync(teamId);
+            else
+                await ClubTeamClubSync.BackfillAsync(teamId);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[Details] Club id backfill: {ex.Message}");
+        }
+
+        ApplyClubPlayersCardFromPrefs(shared);
+
+        var clubId = ClubPlayersPage.CurrentClubId();
+        if (string.IsNullOrWhiteSpace(clubId)) return;
+
+        if (IsCurrentTeamAdmin()) return;
 
         try
         {
@@ -52,14 +96,37 @@ public partial class DetailsPage : ContentPage
                            ?? Shell.Current?.Handler?.MauiContext?.Services;
             if (services?.GetService(typeof(Services.ICloudTeamService)) is not Services.ICloudTeamService teams) return;
             var role = (await teams.GetMyClubRoleAsync(clubId))?.Trim().ToLowerInvariant() ?? "";
-            Preferences.Set(cacheKey, role);
+            Preferences.Set($"club_role_{clubId}", role);
             if (string.Equals(ClubPlayersPage.CurrentClubId(), clubId, StringComparison.Ordinal))
-                ClubPlayersCard.IsVisible = role is "owner" or "admin";
+                ApplyClubPlayersCardFromPrefs(DetailsCloudSync.IsSharedTeam());
         }
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"[Details] Club role: {ex.Message}");
         }
+    }
+
+    private void ApplyClubPlayersCardFromPrefs(bool shared)
+    {
+        var clubId = ClubPlayersPage.CurrentClubId();
+        var teamId = Preferences.Get("team_id", string.Empty);
+        var perTeam = Preferences.Get($"user_role_{teamId}", string.Empty);
+        if (string.IsNullOrWhiteSpace(perTeam))
+            perTeam = Preferences.Get($"{teamId}_role", string.Empty);
+        var global = Preferences.Get("user_role", "member");
+        var cachedClubRole = string.IsNullOrWhiteSpace(clubId)
+            ? ""
+            : Preferences.Get($"club_role_{clubId}", string.Empty);
+        ClubPlayersCard.IsVisible = ClubPlayersTile.ShouldShow(shared, clubId, perTeam, global, cachedClubRole);
+    }
+
+    private static bool IsCurrentTeamAdmin()
+    {
+        var teamId = Preferences.Get("team_id", string.Empty);
+        var perTeam = Preferences.Get($"user_role_{teamId}", string.Empty);
+        if (string.IsNullOrWhiteSpace(perTeam))
+            perTeam = Preferences.Get($"{teamId}_role", string.Empty);
+        return ClubPlayersTile.IsTeamAdmin(perTeam, Preferences.Get("user_role", "member"));
     }
 
     /// <summary>

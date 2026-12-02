@@ -18,7 +18,7 @@ rules_version = '2';
 //   teams/{teamId}/details/kit       (Details → Kit — admin write, member read)
 //   teams/{teamId}/details/duties    (Details → Duties — admin write, member read)
 //   teams/{teamId}/details/settings  (team feature flags, e.g. nominationsEnabled — admin write, member read)
-//   teams/{teamId}/messages/{messageId}
+//   teams/{teamId}/messages/{messageId}  (+ optional imagePath/thumbPath/imageWidth/imageHeight)
 //   teams/{teamId}/sessions/{sessionId}
 //   teams/{teamId}/sessions/{sessionId}/nominations/{uid}   (player of the match votes)
 //   teams/{teamId}/sessions/{sessionId}/nominationsMeta/status
@@ -749,15 +749,39 @@ service cloud.firestore {
     }
 
     // Chat messages
-    // Create: author only. Update: reactions (any signed-in), soft-delete (author/admin),
-    // pin (admin). Immutable core fields (userId/timestamp/senderName) must not change
+    // Create: author only. Text may be empty when a chat photo is present
+    // (imagePath + thumbPath under teams/{teamId}/chat/{uid}_…/).
+    // Update: reactions (any member), soft-delete (author/admin), pin (admin).
+    // Immutable core fields (userId/timestamp/senderName) must not change
     // on reaction/pin updates; soft-delete may set isDeleted + deletedAt.
+    //
+    // 2026-12-01: this file is the live production ruleset
+    // (029c0d45-b6eb-45a8-8043-463a414b71a8) plus only the chat-photo
+    // create-rule change. The chat-photos branch was behind production
+    // (club admin invites, audit log, and related helpers).
+    function isOwnChatImagePath(teamId, path) {
+      return path is string
+        && path.size() > 0
+        && path.size() < 500
+        && path.matches('^teams/' + teamId + '/chat/' + request.auth.uid + '_[^/]+/(full|thumb)\\.jpg$');
+    }
+
+    function hasChatImage(teamId) {
+      return 'imagePath' in request.resource.data
+        && 'thumbPath' in request.resource.data
+        && isOwnChatImagePath(teamId, request.resource.data.imagePath)
+        && isOwnChatImagePath(teamId, request.resource.data.thumbPath)
+        && (!('imageWidth' in request.resource.data) || request.resource.data.imageWidth is int)
+        && (!('imageHeight' in request.resource.data) || request.resource.data.imageHeight is int);
+    }
+
     match /teams/{teamId}/messages/{messageId} {
       allow read: if canReadTeam(teamId);
       allow create: if isTeamMember(teamId)
         && request.resource.data.userId == request.auth.uid
         && request.resource.data.text is string
-        && request.resource.data.text.size() <= 500;
+        && request.resource.data.text.size() <= 500
+        && (request.resource.data.text.size() > 0 || hasChatImage(teamId));
 
       allow update: if isTeamMember(teamId) && (
         // Toggle reactions — only the reactions map may change

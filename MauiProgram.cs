@@ -34,6 +34,7 @@ namespace TurfTime2
                 System.Diagnostics.Debug.WriteLine("========================================");
                 System.Diagnostics.Debug.WriteLine("[CRASH] AppDomain.UnhandledException");
                 System.Diagnostics.Debug.WriteLine($"[CRASH] IsTerminating: {e.IsTerminating}");
+                SaveCrash(ex, "AppDomain.UnhandledException");
                 System.Diagnostics.Debug.WriteLine($"[CRASH] Exception: {ex?.GetType().FullName}: {ex?.Message}");
                 System.Diagnostics.Debug.WriteLine($"[CRASH] Stack:\n{ex?.StackTrace}");
                 if (ex?.InnerException != null)
@@ -52,7 +53,33 @@ namespace TurfTime2
                 System.Diagnostics.Debug.WriteLine("========================================");
             };
 
+#if IOS || MACCATALYST
+            // A managed exception thrown inside a UIKit callback (e.g. a CollectionView
+            // cellForItemAtIndexPath) is rethrown as an Objective-C exception and aborts the
+            // app; the TestFlight crash log then has no .NET text. Save it for next launch.
+            ObjCRuntime.Runtime.MarshalManagedException += (sender, e) =>
+            {
+                Console.Error.WriteLine("[CRASH] MarshalManagedException: " + e.Exception);
+                SaveCrash(e.Exception, "MarshalManagedException");
+            };
+#endif
+
             System.Diagnostics.Debug.WriteLine("[Diagnostics] Global exception handlers installed (AppDomain + TaskScheduler)");
+        }
+
+        private static void SaveCrash(Exception? ex, string source)
+        {
+            try
+            {
+                string? version = null;
+                try { version = $"{AppInfo.Current.VersionString} ({AppInfo.Current.BuildString})"; } catch { }
+                Helpers.CrashLog.Write(FileSystem.AppDataDirectory,
+                    Helpers.CrashLog.Format(ex, source, DateTimeOffset.Now, version));
+            }
+            catch
+            {
+                // Never throw from a crash handler.
+            }
         }
 
         public static MauiApp CreateMauiApp()
@@ -86,6 +113,17 @@ namespace TurfTime2
 #elif IOS
                     handlers.AddHandler<DragRow, TurfTime2.Platforms.iOS.DragRowHandler>();
 #endif
+                })
+                // Chat long-press effect (build 86+). Without this the EffectsFactory service is
+                // missing and every chat bubble throws "No service for type EffectsFactory" when
+                // its handler is created inside cellForItemAtIndexPath (TestFlight 87/88 crash).
+                .ConfigureEffects(effects =>
+                {
+#if IOS
+                    effects.Add<Helpers.ChatLongPressEffect, TurfTime2.Platforms.iOS.ChatLongPressPlatformEffect>();
+#elif ANDROID
+                    effects.Add<Helpers.ChatLongPressEffect, TurfTime2.ChatLongPressPlatformEffect>();
+#endif
                 });
 
             // Plugin.Firebase singletons + app adapters (no Firestore REST)
@@ -94,6 +132,9 @@ namespace TurfTime2
             builder.Services.AddSingleton(_ => CrossFirebaseCloudMessaging.Current);
             builder.Services.AddSingleton(_ => CrossFirebaseFunctions.Current);
             builder.Services.AddSingleton<Services.IFirebaseAuthService, Services.FirebaseAuthService>();
+            builder.Services.AddSingleton<Services.IFirebaseStorageService, Services.FirebaseStorageService>();
+            builder.Services.AddSingleton<Services.IChatImageProcessor, Services.ChatImageProcessor>();
+            builder.Services.AddSingleton<Services.IChatImageCache, Services.ChatImageCache>();
             builder.Services.AddSingleton<Services.IChatService, Services.ChatService>();
             builder.Services.AddSingleton<Services.ICloudTeamService, Services.CloudTeamService>();
 

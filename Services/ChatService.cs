@@ -2,6 +2,7 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using Plugin.Firebase.Firestore;
+using TurfTime2.Helpers;
 
 namespace TurfTime2.Services;
 
@@ -18,11 +19,13 @@ public sealed class ChatService : IChatService
 
     private readonly IFirebaseAuthService _auth;
     private readonly IFirebaseFirestore _db;
+    private readonly IFirebaseStorageService _storage;
 
-    public ChatService(IFirebaseAuthService auth, IFirebaseFirestore db)
+    public ChatService(IFirebaseAuthService auth, IFirebaseFirestore db, IFirebaseStorageService storage)
     {
         _auth = auth;
         _db = db;
+        _storage = storage;
     }
 
     private static async Task<HttpResponseMessage> SendTrackedAsync(HttpRequestMessage req)
@@ -66,9 +69,11 @@ public sealed class ChatService : IChatService
 
         try
         {
+            // Latest 100 in timestamp order. LimitedTo(100) on an ascending
+            // query was the oldest 100, so new messages vanished after 100.
             var query = _db.GetCollection($"teams/{teamId}/messages")
                 .OrderBy("timestamp", descending: false)
-                .LimitedTo(100);
+                .LimitedToLast(100);
 
             FirestoreUsageMeter.SetFlag("watchingChat", true);
             var registration = query.AddSnapshotListener<Dictionary<string, object>>(
@@ -81,9 +86,10 @@ public sealed class ChatService : IChatService
                             FirestoreUsageMeter.RecordListener("Chat");
                             var list = ParseSdkSnapshot(snapshot, uid);
                             // Empty docs or empty-field docs → REST is source of truth.
+                            // Image-only messages have empty text and must not trigger this fallback.
                             var docCount = snapshot?.Documents?.Count() ?? 0;
                             var needsRest = list.Count == 0
-                                || (docCount > 0 && list.All(m => string.IsNullOrWhiteSpace(m.Text)));
+                                || (docCount > 0 && list.All(m => string.IsNullOrWhiteSpace(m.Text) && !m.HasImage));
 
                             if (needsRest)
                             {
@@ -207,6 +213,48 @@ public sealed class ChatService : IChatService
         }
     }
 
+    public async Task SendImageAsync(
+        string teamId,
+        string messageId,
+        ChatImagePayload image,
+        string? caption,
+        string senderDisplayName,
+        ChatSendOptions? options = null)
+    {
+        if (string.IsNullOrWhiteSpace(teamId) || string.IsNullOrWhiteSpace(messageId) || image is null)
+            return;
+
+        var uid = await _auth.EnsureSignedInAsync().ConfigureAwait(false);
+        if (uid is null)
+            throw new InvalidOperationException("Not signed in");
+        if (!ChatImageSizer.IsOwnedMessageId(uid, messageId))
+            throw new InvalidOperationException("Chat photo message id must start with the sender uid.");
+
+        var body = string.IsNullOrWhiteSpace(caption) ? "" : (caption.Length > 500 ? caption[..500] : caption);
+        var sender = string.IsNullOrWhiteSpace(senderDisplayName)
+            ? "Someone"
+            : senderDisplayName.Trim();
+        if (sender.Length > 40) sender = sender[..40];
+
+        var imagePath = ChatImageSizer.FullObjectPath(teamId, messageId);
+        var thumbPath = ChatImageSizer.ThumbObjectPath(teamId, messageId);
+
+        await _storage.UploadAsync(thumbPath, image.ThumbJpeg, "image/jpeg").ConfigureAwait(false);
+        await _storage.UploadAsync(imagePath, image.FullJpeg, "image/jpeg").ConfigureAwait(false);
+
+        var now = DateTimeOffset.UtcNow;
+        await SendViaRestAsync(
+            teamId, uid, body, sender, now, options,
+            documentId: messageId,
+            imagePath: imagePath,
+            thumbPath: thumbPath,
+            imageWidth: image.Width,
+            imageHeight: image.Height).ConfigureAwait(false);
+
+        System.Diagnostics.Debug.WriteLine(
+            $"[ChatService] ✅ image send OK team={teamId} msg={messageId}");
+    }
+
     public async Task ToggleReactionAsync(string teamId, string messageId, string emoji)
     {
         if (string.IsNullOrWhiteSpace(teamId) || string.IsNullOrWhiteSpace(messageId)
@@ -307,33 +355,25 @@ public sealed class ChatService : IChatService
         string text,
         string senderName,
         DateTimeOffset timestamp,
-        ChatSendOptions? options)
+        ChatSendOptions? options,
+        string? documentId = null,
+        string? imagePath = null,
+        string? thumbPath = null,
+        int imageWidth = 0,
+        int imageHeight = 0)
     {
         var idToken = await GetIdTokenAsync().ConfigureAwait(false);
         var url =
             $"https://firestore.googleapis.com/v1/projects/{FirebaseProjectId}/databases/(default)/documents/teams/{Uri.EscapeDataString(teamId)}/messages";
+        if (!string.IsNullOrWhiteSpace(documentId))
+            url += $"?documentId={Uri.EscapeDataString(documentId)}";
 
-        var ts = timestamp.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'");
-        var fields = new Dictionary<string, object>
-        {
-            ["text"] = new Dictionary<string, object> { ["stringValue"] = text },
-            ["userId"] = new Dictionary<string, object> { ["stringValue"] = uid },
-            ["senderName"] = new Dictionary<string, object> { ["stringValue"] = senderName },
-            ["timestamp"] = new Dictionary<string, object> { ["timestampValue"] = ts }
-        };
-
-        if (options is not null)
-        {
-            if (!string.IsNullOrWhiteSpace(options.ReplyToMessageId))
-                fields["replyToMessageId"] = new Dictionary<string, object>
-                    { ["stringValue"] = options.ReplyToMessageId! };
-            if (!string.IsNullOrWhiteSpace(options.ReplyToText))
-                fields["replyToText"] = new Dictionary<string, object>
-                    { ["stringValue"] = Truncate(options.ReplyToText!, 120) };
-            if (!string.IsNullOrWhiteSpace(options.ReplyToSenderName))
-                fields["replyToSenderName"] = new Dictionary<string, object>
-                    { ["stringValue"] = Truncate(options.ReplyToSenderName!, 40) };
-        }
+        var fields = ChatMessageParser.BuildCreateFields(
+            text, uid, senderName, timestamp,
+            options?.ReplyToMessageId,
+            options?.ReplyToText,
+            options?.ReplyToSenderName,
+            imagePath, thumbPath, imageWidth, imageHeight);
 
         var json = JsonSerializer.Serialize(new { fields });
         using var req = new HttpRequestMessage(HttpMethod.Post, url)
@@ -417,9 +457,9 @@ public sealed class ChatService : IChatService
     private async Task<List<ChatMessage>> LoadMessagesViaRestAsync(string teamId, string uid)
     {
         var idToken = await GetIdTokenAsync().ConfigureAwait(false);
-        // orderBy=timestamp (ascending). pageSize caps recent history.
+        // Newest 100 first; Parse sorts ascending so the UI stays chronological.
         var url =
-            $"https://firestore.googleapis.com/v1/projects/{FirebaseProjectId}/databases/(default)/documents/teams/{Uri.EscapeDataString(teamId)}/messages?pageSize=100&orderBy=timestamp";
+            $"https://firestore.googleapis.com/v1/projects/{FirebaseProjectId}/databases/(default)/documents/teams/{Uri.EscapeDataString(teamId)}/messages?pageSize=100&orderBy=timestamp%20desc";
 
         using var req = new HttpRequestMessage(HttpMethod.Get, url);
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", idToken);
@@ -443,45 +483,25 @@ public sealed class ChatService : IChatService
         foreach (var doc in documents.EnumerateArray())
         {
             if (!doc.TryGetProperty("fields", out var fields)) continue;
-            var isDeleted = ReadRestBool(fields, "isDeleted");
-            var text = ReadRestString(fields, "text");
+            var isDeleted = ChatMessageParser.ReadRestBool(fields, "isDeleted");
+            var text = ChatMessageParser.ReadRestString(fields, "text");
+            var imagePath = ChatMessageParser.NullIfEmpty(ChatMessageParser.ReadRestString(fields, "imagePath"));
+            var thumbPath = ChatMessageParser.NullIfEmpty(ChatMessageParser.ReadRestString(fields, "thumbPath"));
             // Keep soft-deleted messages so UI can show a placeholder.
-            if (!isDeleted && string.IsNullOrWhiteSpace(text)) continue;
+            if (!ChatMessageParser.ShouldKeep(isDeleted, text, ChatMessageParser.HasImageFields(imagePath, thumbPath)))
+                continue;
 
-            var userId = ReadRestString(fields, "userId");
+            var userId = ChatMessageParser.ReadRestString(fields, "userId");
             var name = doc.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "";
             var id = name.Contains('/') ? name[(name.LastIndexOf('/') + 1)..] : name;
 
-            list.Add(ParseRestMessage(id, fields, uid, isDeleted, text, userId));
+            list.Add(ChatMessageParser.FromRestFields(id, fields, uid, isDeleted, text, userId));
         }
 
         list.Sort((a, b) => Nullable.Compare(a.Timestamp, b.Timestamp));
         System.Diagnostics.Debug.WriteLine(
             $"[ChatService] REST list team={teamId} count={list.Count}");
         return list;
-    }
-
-    private static ChatMessage ParseRestMessage(
-        string id, JsonElement fields, string uid, bool isDeleted, string text, string userId)
-    {
-        return new ChatMessage
-        {
-            Id = id,
-            Text = text,
-            UserId = userId,
-            SenderName = ReadRestString(fields, "senderName"),
-            Timestamp = ReadRestTimestamp(fields, "timestamp"),
-            IsMine = string.Equals(userId, uid, StringComparison.Ordinal),
-            Reactions = ReadRestReactions(fields),
-            ReplyToMessageId = NullIfEmpty(ReadRestString(fields, "replyToMessageId")),
-            ReplyToText = NullIfEmpty(ReadRestString(fields, "replyToText")),
-            ReplyToSenderName = NullIfEmpty(ReadRestString(fields, "replyToSenderName")),
-            IsDeleted = isDeleted,
-            DeletedAt = ReadRestTimestamp(fields, "deletedAt"),
-            IsPinned = ReadRestBool(fields, "isPinned"),
-            PinnedAt = ReadRestTimestamp(fields, "pinnedAt"),
-            PinnedBy = NullIfEmpty(ReadRestString(fields, "pinnedBy"))
-        };
     }
 
     private static List<ChatMessage> ParseSdkSnapshot(object? snapshot, string uid)
@@ -506,7 +526,10 @@ public sealed class ChatService : IChatService
 
                 var isDeleted = ReadBool(data, "isDeleted");
                 var text = ReadString(data, "text");
-                if (!isDeleted && string.IsNullOrWhiteSpace(text)) continue;
+                var imagePath = ChatMessageParser.NullIfEmpty(ReadString(data, "imagePath"));
+                var thumbPath = ChatMessageParser.NullIfEmpty(ReadString(data, "thumbPath"));
+                if (!ChatMessageParser.ShouldKeep(isDeleted, text, ChatMessageParser.HasImageFields(imagePath, thumbPath)))
+                    continue;
 
                 var userId = ReadString(data, "userId");
                 string id = "";
@@ -529,7 +552,11 @@ public sealed class ChatService : IChatService
                     DeletedAt = ReadTimestamp(data, "deletedAt"),
                     IsPinned = ReadBool(data, "isPinned"),
                     PinnedAt = ReadTimestamp(data, "pinnedAt"),
-                    PinnedBy = NullIfEmpty(ReadString(data, "pinnedBy"))
+                    PinnedBy = NullIfEmpty(ReadString(data, "pinnedBy")),
+                    ImagePath = imagePath,
+                    ThumbPath = thumbPath,
+                    ImageWidth = ReadInt(data, "imageWidth"),
+                    ImageHeight = ReadInt(data, "imageHeight")
                 });
             }
         }
@@ -624,6 +651,20 @@ public sealed class ChatService : IChatService
         if (f.TryGetProperty("booleanValue", out var bv))
             return bv.GetBoolean();
         return false;
+    }
+
+    private static int ReadInt(IDictionary<string, object>? d, string key)
+    {
+        if (d is null || !d.TryGetValue(key, out var v) || v is null)
+            return 0;
+        return v switch
+        {
+            int i => i,
+            long l => l > int.MaxValue ? int.MaxValue : (int)l,
+            short s => s,
+            string str when int.TryParse(str, out var p) => p,
+            _ => int.TryParse(v.ToString(), out var n) ? n : 0
+        };
     }
 
     private static bool ReadBool(IDictionary<string, object>? d, string key)

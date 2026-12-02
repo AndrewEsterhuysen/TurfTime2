@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Console checks for chat photo sizing, keep-rule, and REST field mapping. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../Helpers/ChatImageSizer.cs;../../Helpers/ChatMessageParser.cs;../../Helpers/ChatPhotoUi.cs;../../Helpers/ChatBubbleGestures.cs;../../Helpers/ChatSwitchGuard.cs;../../Helpers/CrashLog.cs;../../Helpers/FirebaseStorageUrls.cs;../../Services/IChatService.cs;../../Services/IChatImageProcessor.cs;../../Services/IChatImageCache.cs" />
+  </ItemGroup>
+</Project>

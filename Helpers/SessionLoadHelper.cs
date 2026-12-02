@@ -1,4 +1,3 @@
-using System.Text.Json;
 using TurfTime2.Models;
 using TurfTime2.Services;
 
@@ -51,9 +50,7 @@ public static class SessionLoadHelper
             var svc = ResolveSessions();
             if (svc is null) return "";
 
-            var session = await svc.LoadSessionAsync(teamId, sessionId).ConfigureAwait(false);
-            if (session is null) return "";
-            return JsonSerializer.Serialize(session);
+            return await svc.LoadSessionJsonAsync(teamId, sessionId).ConfigureAwait(false) ?? "";
         }
         catch (Exception ex)
         {

@@ -1,5 +1,6 @@
 ﻿using System.Text;
 using System.Text.Json;
+using TurfTime2.Helpers;
 using TurfTime2.Models;
 using TurfTime2.Services;
 
@@ -11,6 +12,7 @@ public partial class ReportsPage : ContentPage
     private string currentSavedReportPath = "";
     private List<SessionSummary> availableReports = new List<SessionSummary>();
     private Dictionary<string, string> sessionJsonCache = new Dictionary<string, string>(); // Cache session data by sessionId
+    private ISessionStorageService? _sessions;
 
     public ReportsPage()
     {
@@ -24,16 +26,23 @@ public partial class ReportsPage : ContentPage
         await LoadReportsAsync();
     }
 
+    private ISessionStorageService? Sessions =>
+        _sessions ??= Application.Current?.Handler?.MauiContext?.Services.GetService<ISessionStorageService>();
+
+    private static bool IsLocalOnlyTeam(string teamId) =>
+        teamId.StartsWith("local_", StringComparison.Ordinal)
+        || string.Equals(Preferences.Get("team_mode", string.Empty), "local", StringComparison.Ordinal);
+
     private async Task LoadReportsAsync()
     {
         try
         {
+            HideNotice();
             StatusLabel.Text = "Loading reports...";
             StatusLabel.IsVisible = true;
 
-            // Get current team ID and mode
             var teamId = Preferences.Get("team_id", "");
-            var teamMode = Preferences.Get("team_mode", "");
+            var teamName = Preferences.Get("team_name", "");
 
             if (string.IsNullOrEmpty(teamId))
             {
@@ -43,48 +52,57 @@ public partial class ReportsPage : ContentPage
                 ViewReportButton.IsEnabled = false;
                 EmailHtmlButton.IsEnabled = false;
                 EmailReportButton.IsEnabled = false;
+                NominationsButton.IsVisible = false;
+                GameSessionPicker.Items.Clear();
+                GameSessionPicker.IsEnabled = false;
                 return;
             }
 
-            System.Diagnostics.Debug.WriteLine($"[ReportsPage] Team ID: {teamId}, Mode: {teamMode}");
+            System.Diagnostics.Debug.WriteLine($"[ReportsPage] Team ID: {teamId}");
 
-            // Load sessions based on team mode
-            if (teamMode == "local")
+            // Local-only teams stay on this phone's history, as before.
+            if (IsLocalOnlyTeam(teamId))
             {
-                // For local teams, load from localStorage via JavaScript
-                System.Diagnostics.Debug.WriteLine($"[ReportsPage] Loading sessions from localStorage for local team");
                 await LoadLocalSessionsAsync(teamId);
+                return;
             }
-            else
+
+            // Shared teams: the same cloud (SDK, then REST) + local merge used by Nominations.
+            var svc = Sessions;
+            if (svc is null)
             {
-                // For cloud teams, try Firestore first, fallback to localStorage
-                System.Diagnostics.Debug.WriteLine($"[ReportsPage] Loading sessions from Firestore for cloud team");
-                var cloudSessionsLoaded = await LoadCloudSessionsAsync(teamId);
+                ShowLoadError("Couldn't load reports right now. Try again in a moment.");
+                return;
+            }
 
-                // Fallback: if no cloud sessions found, check localStorage (for sessions that failed to sync)
-                if (!cloudSessionsLoaded || availableReports.Count == 0)
-                {
-                    System.Diagnostics.Debug.WriteLine($"[ReportsPage] ⚠️ No cloud sessions found, checking localStorage fallback");
-                    StatusLabel.Text = "Checking local storage for unsynced games...";
-                    StatusLabel.IsVisible = true;
-                    await LoadLocalSessionsAsync(teamId);
+            var result = await svc.LoadCompletedSessionsAsync(teamId, teamName);
+            availableReports = result.Sessions.ToList();
+            CacheLocalSessionJson(teamId, teamName);
+            if (result.CloudFailed)
+                System.Diagnostics.Debug.WriteLine($"[ReportsPage] Cloud list failed: {result.CloudError}");
 
-                    // Add note if we found local sessions for a cloud team
-                    if (availableReports.Count > 0)
-                    {
-                        StatusLabel.Text = "⚠️ Showing local games (may not be synced across devices)";
-                        StatusLabel.IsVisible = true;
-                        await Task.Delay(3000); // Show warning for 3 seconds
-                        StatusLabel.IsVisible = false;
-                    }
-                }
+            if (availableReports.Count == 0)
+            {
+                if (result.CloudFailed)
+                    ShowLoadError("Couldn't load reports. Check your connection and try again.");
+                else
+                    ShowNoDataMessage();
+                return;
+            }
+
+            StatusLabel.IsVisible = false;
+            PopulateGamePicker();
+            if (result.CloudFailed)
+            {
+                ShowNotice(
+                    "Couldn't reach the cloud. Showing games saved on this phone. Try again to load the full team history.",
+                    retry: true);
             }
         }
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"[ReportsPage] Error loading reports: {ex.Message}");
-            StatusLabel.Text = $"Error loading reports: {ex.Message}";
-            StatusLabel.IsVisible = true;
+            ShowLoadError("Couldn't load reports. Check your connection and try again.");
         }
     }
 
@@ -138,14 +156,25 @@ public partial class ReportsPage : ContentPage
                 if (sessionEl.TryGetProperty("MatchDurationSeconds", out var mdProp) || sessionEl.TryGetProperty("matchDurationSeconds", out mdProp))
                     mdProp.TryGetInt32(out matchDuration);
 
+                var location = "";
+                if (sessionEl.TryGetProperty("Location", out var locProp) || sessionEl.TryGetProperty("location", out locProp))
+                    location = locProp.ValueKind == JsonValueKind.String ? locProp.GetString() ?? "" : "";
+
+                var opponent = "";
+                if (sessionEl.TryGetProperty("Opponent", out var oppProp) || sessionEl.TryGetProperty("opponent", out oppProp))
+                    opponent = oppProp.ValueKind == JsonValueKind.String ? oppProp.GetString() ?? "" : "";
+
                 if (string.IsNullOrEmpty(sessionId)) continue;
 
                 var summary = new SessionSummary
                 {
                     SessionId     = sessionId,
-                    StartTime     = startTime.ToLocalTime(),
-                    EndTime       = endTime?.ToLocalTime(),
-                    MatchDuration = matchDuration
+                    StartTime     = startTime.Kind == DateTimeKind.Utc ? startTime.ToLocalTime() : startTime,
+                    EndTime       = endTime is { } et2 && et2.Kind == DateTimeKind.Utc ? et2.ToLocalTime() : endTime,
+                    Location      = location,
+                    Opponent      = opponent,
+                    // SessionSummary.MatchDuration is minutes (same as the cloud merge helper).
+                    MatchDuration = matchDuration / 60
                 };
                 availableReports.Add(summary);
 
@@ -153,7 +182,13 @@ public partial class ReportsPage : ContentPage
                 sessionJsonCache[sessionId] = sessionEl.GetRawText();
             }
 
+            availableReports = availableReports.OrderByDescending(s => s.StartTime).ToList();
             System.Diagnostics.Debug.WriteLine($"[ReportsPage] Found {availableReports.Count} local sessions");
+            if (availableReports.Count == 0)
+            {
+                ShowNoDataMessage();
+                return Task.CompletedTask;
+            }
             PopulateGamePicker();
             StatusLabel.IsVisible = false;
         }
@@ -165,53 +200,15 @@ public partial class ReportsPage : ContentPage
 
         return Task.CompletedTask;
     }
-    private async Task<bool> LoadCloudSessionsAsync(string teamId)
-    {
-        try
-        {
-            // Load available sessions from Firestore
-            availableReports = await SessionLoadHelper.LoadSessionsForTeamAsync(teamId);
-
-            if (availableReports.Count > 0)
-            {
-                System.Diagnostics.Debug.WriteLine($"[ReportsPage] Found {availableReports.Count} cloud sessions");
-
-                // Clear cache
-                sessionJsonCache.Clear();
-
-                // Populate picker with all available sessions
-                PopulateGamePicker();
-
-                StatusLabel.IsVisible = false;
-                System.Diagnostics.Debug.WriteLine($"[ReportsPage] ✅ Cloud sessions loaded successfully");
-                return true;
-            }
-            else
-            {
-                System.Diagnostics.Debug.WriteLine($"[ReportsPage] No cloud sessions found in Firestore");
-                return false;
-            }
-        }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Debug.WriteLine($"[ReportsPage] Error loading cloud sessions: {ex.Message}");
-            return false;
-        }
-    }
-
     private void PopulateGamePicker()
     {
         GameSessionPicker.Items.Clear();
 
         foreach (var session in availableReports)
         {
-            var displayText = $"{session.StartTime:MMM dd, yyyy h:mm tt}";
-            if (session.MatchDuration > 0)
-            {
-                var minutes = session.MatchDuration / 60;
-                displayText += $" ({minutes} min)";
-            }
-            GameSessionPicker.Items.Add(displayText);
+            var start = session.StartTime.Kind == DateTimeKind.Utc ? session.StartTime.ToLocalTime() : session.StartTime;
+            GameSessionPicker.Items.Add(
+                MatchOpponentDisplay.PickerLabel(start, session.Opponent, session.MatchDuration));
         }
 
         // Enable picker and auto-select the most recent game (first item)
@@ -243,18 +240,24 @@ public partial class ReportsPage : ContentPage
 
             string sessionJson = "";
 
-            // Check if we have it cached (local sessions)
-            if (sessionJsonCache.ContainsKey(selectedSession.SessionId))
+            // Local history is cached as raw JSON (keeps event Details). Cloud-only
+            // sessions are loaded with the same SDK-then-REST fallback as the list.
+            if (sessionJsonCache.TryGetValue(selectedSession.SessionId, out var cached)
+                && !string.IsNullOrEmpty(cached))
             {
-                sessionJson = sessionJsonCache[selectedSession.SessionId];
+                sessionJson = cached;
                 System.Diagnostics.Debug.WriteLine($"[ReportsPage] Using cached session data");
             }
             else
             {
-                // Load from Firestore (cloud sessions)
                 var teamId = Preferences.Get("team_id", "");
-                sessionJson = await SessionLoadHelper.LoadSessionDataAsync(teamId, selectedSession.SessionId);
-                System.Diagnostics.Debug.WriteLine($"[ReportsPage] Loaded session from Firestore");
+                var svc = Sessions;
+                sessionJson = svc is null
+                    ? ""
+                    : await svc.LoadSessionJsonAsync(teamId, selectedSession.SessionId) ?? "";
+                if (!string.IsNullOrEmpty(sessionJson))
+                    sessionJsonCache[selectedSession.SessionId] = sessionJson;
+                System.Diagnostics.Debug.WriteLine($"[ReportsPage] Loaded session from storage ({sessionJson.Length} chars)");
             }
 
             try { await TeamNominationsOptions.RefreshAsync(); }
@@ -278,15 +281,90 @@ public partial class ReportsPage : ContentPage
             }
             else
             {
-                StatusLabel.Text = "Could not load game data.";
-                System.Diagnostics.Debug.WriteLine($"[ReportsPage] ❌ Failed to load session data");
+                StatusLabel.Text = "Couldn't load this report. Check your connection and try again.";
+                StatusLabel.IsVisible = true;
+                System.Diagnostics.Debug.WriteLine($"[ReportsPage] Failed to load session data");
             }
         }
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"[ReportsPage] Error loading selected game: {ex.Message}");
-            StatusLabel.Text = $"Error loading game: {ex.Message}";
+            StatusLabel.Text = "Couldn't load this report. Check your connection and try again.";
             StatusLabel.IsVisible = true;
+        }
+    }
+
+    private void HideNotice()
+    {
+        NoticeCard.IsVisible = false;
+        RetryButton.IsVisible = false;
+    }
+
+    private void ShowNotice(string text, bool retry = false)
+    {
+        NoticeLabel.Text = text;
+        RetryButton.IsVisible = retry;
+        NoticeCard.IsVisible = true;
+        StatusLabel.IsVisible = false;
+    }
+
+    private void ShowLoadError(string text)
+    {
+        availableReports.Clear();
+        sessionJsonCache.Clear();
+        GameSessionPicker.Items.Clear();
+        GameSessionPicker.IsEnabled = false;
+        NominationsButton.IsVisible = false;
+        ViewReportButton.IsEnabled = false;
+        EmailHtmlButton.IsEnabled = false;
+        EmailReportButton.IsEnabled = false;
+        currentHtmlReport = GenerateNoDataHtml();
+        ReportWebView.Source = new HtmlWebViewSource { Html = currentHtmlReport };
+        ShowNotice(text, retry: true);
+    }
+
+    /// <summary>Cache this team's raw local-history JSON so merged local games keep event Details.</summary>
+    private void CacheLocalSessionJson(string teamId, string? teamName)
+    {
+        sessionJsonCache.Clear();
+        try
+        {
+            var raw = Preferences.Get("roster.sessionHistory.v1", string.Empty);
+            if (string.IsNullOrEmpty(raw)) return;
+            using var doc = JsonDocument.Parse(raw);
+            if (doc.RootElement.ValueKind != JsonValueKind.Array) return;
+            foreach (var el in doc.RootElement.EnumerateArray())
+            {
+                if (!SessionListMerger.BelongsToTeamJson(el, teamId, teamName)) continue;
+                var id = "";
+                if (el.TryGetProperty("SessionId", out var sid) || el.TryGetProperty("sessionId", out sid))
+                    id = sid.GetString() ?? "";
+                if (!string.IsNullOrEmpty(id))
+                    sessionJsonCache[id] = el.GetRawText();
+            }
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[ReportsPage] Cache local sessions: {ex.Message}");
+        }
+    }
+
+    private async void OnRetryClicked(object? sender, EventArgs e)
+    {
+        RetryButton.IsEnabled = false;
+        try
+        {
+            HideNotice();
+            await LoadReportsAsync();
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[ReportsPage] Retry: {ex.Message}");
+            ShowLoadError("Couldn't load reports. Check your connection and try again.");
+        }
+        finally
+        {
+            RetryButton.IsEnabled = true;
         }
     }
 
@@ -416,6 +494,11 @@ public partial class ReportsPage : ContentPage
             if (!string.IsNullOrWhiteSpace(teamName))
                 sb.AppendLine($"    <div style='text-align:center; font-size:22px; font-weight:bold; color:#1b5e20; margin-top:-20px; margin-bottom:20px;'>{teamName}</div>");
 
+            var opponent = MatchOpponentDisplay.FromSessionJson(root);
+            var vsLine = MatchOpponentDisplay.FormatVs(opponent);
+            if (vsLine is not null)
+                sb.AppendLine($"    <div style='text-align:center; font-size:18px; font-weight:bold; color:#2e7d32; margin-top:-12px; margin-bottom:20px;'>{vsLine}</div>");
+
             // Match Summary Section
             sb.AppendLine("    <div class='section'>");
             sb.AppendLine("        <div class='section-title'>Match Summary</div>");
@@ -424,10 +507,10 @@ public partial class ReportsPage : ContentPage
             // Final Score — top of summary, full width
             var scoreUs = 0;
             var scoreThem = 0;
-            if (root.TryGetProperty("ScoreUs", out var scoreUsProp)) scoreUs = scoreUsProp.GetInt32();
-            else if (root.TryGetProperty("scoreUs", out var scoreUsCamel)) scoreUs = scoreUsCamel.GetInt32();
-            if (root.TryGetProperty("ScoreThem", out var scoreThemProp)) scoreThem = scoreThemProp.GetInt32();
-            else if (root.TryGetProperty("scoreThem", out var scoreThemCamel)) scoreThem = scoreThemCamel.GetInt32();
+            if (root.TryGetProperty("ScoreUs", out var scoreUsProp) || root.TryGetProperty("scoreUs", out scoreUsProp))
+                scoreUs = SafeInt(scoreUsProp);
+            if (root.TryGetProperty("ScoreThem", out var scoreThemProp) || root.TryGetProperty("scoreThem", out scoreThemProp))
+                scoreThem = SafeInt(scoreThemProp);
 
             sb.AppendLine($"        <div class='summary-item' style='grid-column: 1 / -1;'>");
             sb.AppendLine($"            <div class='summary-label'>Final Score (Us – Them)</div>");
@@ -446,10 +529,10 @@ public partial class ReportsPage : ContentPage
 
                 // 2. Target Duration (preset match duration)
                 int targetMinutes = 0;
-                if (root.TryGetProperty("MatchDurationSeconds", out var matchDurProp))
-                    targetMinutes = matchDurProp.GetInt32() / 60;
-                else if (root.TryGetProperty("matchDuration", out var matchDurCamel))
-                    targetMinutes = matchDurCamel.GetInt32() / 60;
+                if (root.TryGetProperty("MatchDurationSeconds", out var matchDurProp)
+                    || root.TryGetProperty("matchDurationSeconds", out matchDurProp)
+                    || root.TryGetProperty("matchDuration", out matchDurProp))
+                    targetMinutes = SafeInt(matchDurProp) / 60;
                 sb.AppendLine($"        <div class='summary-item'>");
                 sb.AppendLine($"            <div class='summary-label'>Target Duration</div>");
                 sb.AppendLine($"            <div class='summary-value'>{targetMinutes} min</div>");
@@ -511,7 +594,8 @@ public partial class ReportsPage : ContentPage
 
             // Match Timeline Section
             JsonElement logs;
-            bool hasLogs = (root.TryGetProperty("Events", out logs) || root.TryGetProperty("logs", out logs)) && logs.GetArrayLength() > 0;
+            bool hasLogs = (root.TryGetProperty("Events", out logs) || root.TryGetProperty("logs", out logs))
+                           && logs.ValueKind == JsonValueKind.Array && logs.GetArrayLength() > 0;
             System.Diagnostics.Debug.WriteLine($"[GenerateHtmlReport] hasLogs={hasLogs} eventCount={( hasLogs ? logs.GetArrayLength() : 0)}");
             if (hasLogs)
             {
@@ -561,7 +645,7 @@ public partial class ReportsPage : ContentPage
                         if (details.TryGetProperty("elapsedDisplay", out var ed))
                             elapsedDisplay = ed.GetString() ?? "";
                         if (details.TryGetProperty("scoreUs", out var su) && details.TryGetProperty("scoreThem", out var st))
-                            scoreDisplay = $"{su.GetInt32()} – {st.GetInt32()}";
+                            scoreDisplay = $"{SafeInt(su)} – {SafeInt(st)}";
                         if (details.TryGetProperty("scorer", out var s))
                             scorer = s.GetString() ?? "";
                         if (details.TryGetProperty("assist", out var a))
@@ -630,13 +714,13 @@ public partial class ReportsPage : ContentPage
                         continue;
 
                     var fieldTime = 0;
-                    if (player.TryGetProperty("FieldSeconds", out var ft) || player.TryGetProperty("timeOnField", out ft)) fieldTime = ft.GetInt32();
+                    if (player.TryGetProperty("FieldSeconds", out var ft) || player.TryGetProperty("timeOnField", out ft)) fieldTime = SafeInt(ft);
                     var benchTime = 0;
-                    if (player.TryGetProperty("BenchSeconds", out var bt) || player.TryGetProperty("timeOnBench", out bt)) benchTime = bt.GetInt32();
+                    if (player.TryGetProperty("BenchSeconds", out var bt) || player.TryGetProperty("timeOnBench", out bt)) benchTime = SafeInt(bt);
                     var rotIn = 0;
-                    if (player.TryGetProperty("RotationsIn", out var ri) || player.TryGetProperty("rotationsIn", out ri)) rotIn = ri.GetInt32();
+                    if (player.TryGetProperty("RotationsIn", out var ri) || player.TryGetProperty("rotationsIn", out ri)) rotIn = SafeInt(ri);
                     var rotOut = 0;
-                    if (player.TryGetProperty("RotationsOut", out var ro) || player.TryGetProperty("rotationsOut", out ro)) rotOut = ro.GetInt32();
+                    if (player.TryGetProperty("RotationsOut", out var ro) || player.TryGetProperty("rotationsOut", out ro)) rotOut = SafeInt(ro);
 
                     var fieldMinutes = fieldTime / 60;
                     var fieldSeconds = fieldTime % 60;
@@ -692,6 +776,13 @@ public partial class ReportsPage : ContentPage
         sb.AppendLine("</html>");
 
         return sb.ToString();
+    }
+
+    private static int SafeInt(JsonElement el, int fallback = 0)
+    {
+        if (el.ValueKind == JsonValueKind.Number && el.TryGetInt32(out var i)) return i;
+        if (el.ValueKind == JsonValueKind.String && int.TryParse(el.GetString(), out var j)) return j;
+        return fallback;
     }
 
     private async void OnEmailHtmlClicked(object sender, EventArgs e)

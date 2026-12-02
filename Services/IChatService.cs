@@ -1,5 +1,14 @@
 namespace TurfTime2.Services;
 
+
+/// <summary>Local upload status for a photo that has not yet (or failed to) land in Storage.</summary>
+public enum ChatUploadState
+{
+	None = 0,
+	Sending = 1,
+	Failed = 2
+}
+
 /// <summary>Chat message DTO for native UI (no WebView).</summary>
 public sealed class ChatMessage
 {
@@ -23,6 +32,36 @@ public sealed class ChatMessage
 	public bool IsPinned { get; set; }
 	public DateTimeOffset? PinnedAt { get; set; }
 	public string? PinnedBy { get; set; }
+
+	/// <summary>Firebase Storage path teams/{teamId}/chat/{messageId}/full.jpg.</summary>
+	public string? ImagePath { get; set; }
+
+	/// <summary>Firebase Storage path teams/{teamId}/chat/{messageId}/thumb.jpg.</summary>
+	public string? ThumbPath { get; set; }
+
+	public int ImageWidth { get; set; }
+	public int ImageHeight { get; set; }
+
+	/// <summary>Local-only upload state for optimistic photo sends.</summary>
+	public ChatUploadState UploadState { get; set; }
+
+	/// <summary>Local preview (path or JPEG bytes) shown while uploading or after a failed send.</summary>
+	public string? LocalPreviewPath { get; set; }
+	public byte[]? LocalPreviewBytes { get; set; }
+	public byte[]? PendingFullJpeg { get; set; }
+	public byte[]? PendingThumbJpeg { get; set; }
+
+	public bool HasImage =>
+		!string.IsNullOrWhiteSpace(ImagePath)
+		|| !string.IsNullOrWhiteSpace(ThumbPath)
+		|| LocalPreviewBytes is { Length: > 0 }
+		|| !string.IsNullOrWhiteSpace(LocalPreviewPath);
+
+	/// <summary>Caption, or "Photo" when the message is image-only. Used for replies and the pinned bar.</summary>
+	public string PreviewText =>
+		IsDeleted
+			? "Deleted message"
+			: (!string.IsNullOrWhiteSpace(Text) ? Text : (HasImage ? "Photo" : ""));
 
 	/// <summary>Local-device wall time for display (sent/received).</summary>
 	public string LocalTimeText =>
@@ -61,6 +100,18 @@ public interface IChatService
 	Task<IDisposable?> SubscribeAsync(string teamId, Action<IReadOnlyList<ChatMessage>> onMessages, Action<Exception>? onError = null);
 
 	Task SendAsync(string teamId, string text, string senderDisplayName, ChatSendOptions? options = null);
+
+	/// <summary>
+	/// Upload a resized photo then create the message. <paramref name="messageId"/> must be
+	/// <c>{uid}_{guid}</c> (see <see cref="Helpers.ChatImageSizer.NewMessageId"/>). Caption may be empty.
+	/// </summary>
+	Task SendImageAsync(
+		string teamId,
+		string messageId,
+		ChatImagePayload image,
+		string? caption,
+		string senderDisplayName,
+		ChatSendOptions? options = null);
 
 	/// <summary>Toggle current user's reaction on a message. Pass the same emoji again to remove.</summary>
 	Task ToggleReactionAsync(string teamId, string messageId, string emoji);

@@ -10,7 +10,7 @@ public interface IGameLoggerService
 {
     GameSession? CurrentSession { get; }
 
-    void StartSession(int matchDurationSeconds, int rotationIntervalSeconds, string? location = null);
+    void StartSession(int matchDurationSeconds, int rotationIntervalSeconds, string? location = null, string? opponent = null);
 
     void Log(GameEventType eventType, string description, string? playerName = null,
              IReadOnlyDictionary<string, object?>? details = null);

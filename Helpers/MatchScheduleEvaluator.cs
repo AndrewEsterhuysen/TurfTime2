@@ -14,6 +14,7 @@ public static class MatchScheduleEvaluator
             || !string.IsNullOrWhiteSpace(s.MatchTime)
             || !string.IsNullOrWhiteSpace(s.ArriveTime)
             || !string.IsNullOrWhiteSpace(s.LocationName)
+            || !string.IsNullOrWhiteSpace(s.Opponent)
             || !string.IsNullOrWhiteSpace(s.Latitude)
             || !string.IsNullOrWhiteSpace(s.MapsLink);
     }
