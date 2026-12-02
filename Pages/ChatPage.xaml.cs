@@ -21,7 +21,8 @@ public partial class ChatPage : ContentPage
 	private IChatImageCache? _cache;
 	private bool _suppressImageTap;
 	private long _lastMenuOpenTicks;
-	private IDisposable? _subscription;
+	private readonly ChatSwitchGuard _chatSwitch = new();
+	private readonly ChatSubscriptionSlot _subscription;
 	private string _teamId = string.Empty;
 	private string _myUid = string.Empty;
 	private int _fcmRegisterInFlight;
@@ -39,6 +40,7 @@ public partial class ChatPage : ContentPage
 
 	public ChatPage()
 	{
+		_subscription = new ChatSubscriptionSlot(_chatSwitch);
 		InitializeComponent();
 		ChatBackground.Drawable = new ChatPitchBackground();
 		if (Application.Current is not null)
@@ -114,8 +116,9 @@ public partial class ChatPage : ContentPage
 
 		UnsubscribeKeyboardAvoidance();
 		RestoreChatChrome();
-		_subscription?.Dispose();
-		_subscription = null;
+		// Drop in-flight loads and snapshots so nothing touches the list while the page is hidden.
+		_chatSwitch.Invalidate();
+		_subscription.Clear();
 	}
 
 	private void OnChatBadgeChanged()
@@ -287,8 +290,10 @@ public partial class ChatPage : ContentPage
 		    || string.Equals(teamId, _teamId, StringComparison.Ordinal))
 			return;
 
-		_subscription?.Dispose();
-		_subscription = null;
+		// Invalidate the previous team's load/snapshots first so a late callback
+		// cannot repopulate the list we are about to clear.
+		_chatSwitch.Invalidate();
+		_subscription.Clear();
 		_teamId = teamId;
 		Preferences.Set(ChatBadgeHelper.ChatSelectedTeamIdKey, teamId);
 		ApplyChatTitle();
@@ -314,6 +319,9 @@ public partial class ChatPage : ContentPage
 
 	private async Task StartChatAsync()
 	{
+		// Each start owns a session token; a newer tap/start invalidates this one.
+		var token = _chatSwitch.Begin();
+		var teamId = _teamId;
 		if (_chat is null)
 		{
 			ResolveServices();
@@ -331,7 +339,9 @@ public partial class ChatPage : ContentPage
 			if (string.IsNullOrEmpty(_myUid))
 				_myUid = Preferences.Get("user_id", string.Empty);
 
-			var names = await _chat.LoadMemberDisplayNamesAsync(_teamId);
+			var names = await _chat.LoadMemberDisplayNamesAsync(teamId);
+			if (!_chatSwitch.IsCurrent(token))
+				return;
 			_memberNames.Clear();
 			foreach (var kv in names)
 				_memberNames[kv.Key] = kv.Value;
@@ -341,11 +351,17 @@ public partial class ChatPage : ContentPage
 			System.Diagnostics.Debug.WriteLine($"[Chat] member names: {ex.Message}");
 		}
 
-		_subscription?.Dispose();
-		_subscription = await _chat.SubscribeAsync(
-			_teamId,
+		if (!_chatSwitch.IsCurrent(token))
+			return;
+
+		var subscription = await _chat.SubscribeAsync(
+			teamId,
 			msgs => MainThread.BeginInvokeOnMainThread(() =>
 			{
+				// Snapshot from a team the user has already switched away from.
+				if (!_chatSwitch.IsCurrent(token))
+					return;
+
 				var previous = _messages.ToList();
 				var pending = previous
 					.Where(m => m.UploadState is ChatUploadState.Sending or ChatUploadState.Failed)
@@ -370,14 +386,18 @@ public partial class ChatPage : ContentPage
 								_messages.Sort((a, b) => Nullable.Compare(a.Timestamp, b.Timestamp));
 
 				RebuildList();
-				ChatBadgeHelper.UpdateFromMessages(_teamId, _messages);
+				ChatBadgeHelper.UpdateFromMessages(teamId, _messages);
 				ScrollMessagesToEnd(animate: false);
 			}),
 			ex => System.Diagnostics.Debug.WriteLine($"[Chat] listen error: {ex.Message}"));
 
+		// Keeps this subscription only if no newer switch happened while subscribing.
+		if (!_subscription.Attach(token, subscription))
+			return;
+
 		var name = UserDisplayName.Get();
 		if (!string.IsNullOrWhiteSpace(name) && _chat is not null)
-			await _chat.UpdateDisplayNameAsync(_teamId, name);
+			await _chat.UpdateDisplayNameAsync(teamId, name);
 	}
 
 	private void RebuildList()
@@ -414,6 +434,13 @@ public partial class ChatPage : ContentPage
 	/// </summary>
 	private void ReplaceListItems(IReadOnlyList<object> items)
 	{
+		if (!MainThread.IsMainThread)
+		{
+			var copy = items.ToList();
+			MainThread.BeginInvokeOnMainThread(() => ReplaceListItems(copy));
+			return;
+		}
+
 		var gen = Interlocked.Increment(ref _rebuildGeneration);
 		var source = new ObservableCollection<object>(items);
 		_listItems = source;
@@ -452,6 +479,20 @@ public partial class ChatPage : ContentPage
 
 	private View CreateDayHeaderView()
 	{
+		try
+		{
+			return BuildDayHeaderView();
+		}
+		catch (Exception ex)
+		{
+			// An exception escaping a CollectionView template factory aborts the app on iOS.
+			System.Diagnostics.Debug.WriteLine($"[Chat] day header template: {ex}");
+			return new Label { HeightRequest = 1 };
+		}
+	}
+
+	private View BuildDayHeaderView()
+	{
 		var label = new Label
 		{
 			FontSize = 11,
@@ -467,6 +508,19 @@ public partial class ChatPage : ContentPage
 	}
 
 	private View CreateMessageView()
+	{
+		try
+		{
+			return BuildMessageView();
+		}
+		catch (Exception ex)
+		{
+			System.Diagnostics.Debug.WriteLine($"[Chat] message template: {ex}");
+			return new Label { HeightRequest = 1 };
+		}
+	}
+
+	private View BuildMessageView()
 	{
 		// Built once per template instance; bind to ChatMessage.
 		var root = new VerticalStackLayout { Spacing = 2, Padding = new Thickness(4) };
@@ -625,18 +679,32 @@ public partial class ChatPage : ContentPage
 		ChatLongPressEffect.Attach(photo, OnBubbleLongPressed);
 
 		// CollectionView sets BindingContext after the template factory returns.
+		// This runs inside UICollectionView cellForItemAtIndexPath. A managed exception
+		// that escapes it is rethrown as an Objective-C exception and aborts the app
+		// (TestFlight 87 crash), so a bad message must never throw out of here.
+		void SafeApply(ChatMessage msg)
+		{
+			try
+			{
+				ApplyMessageVisuals(msg, border, textLabel, replyQuote, replyName, replyText, pinBadge, reactionsRow, column,
+					imageBorder, photo, spinner, statusLabel, retryButton);
+			}
+			catch (Exception ex)
+			{
+				System.Diagnostics.Debug.WriteLine($"[Chat] bind message {msg.Id}: {ex}");
+			}
+		}
+
 		root.BindingContextChanged += (_, _) =>
 		{
 			if (root.BindingContext is not ChatMessage msg)
 				return;
 
-			ApplyMessageVisuals(msg, border, textLabel, replyQuote, replyName, replyText, pinBadge, reactionsRow, column,
-				imageBorder, photo, spinner, statusLabel, retryButton);
+			SafeApply(msg);
 		};
 
 		if (root.BindingContext is ChatMessage already)
-			ApplyMessageVisuals(already, border, textLabel, replyQuote, replyName, replyText, pinBadge, reactionsRow, column,
-				imageBorder, photo, spinner, statusLabel, retryButton);
+			SafeApply(already);
 
 		return root;
 	}

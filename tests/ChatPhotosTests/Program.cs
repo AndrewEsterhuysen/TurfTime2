@@ -290,6 +290,57 @@ if (File.Exists(chatSrc))
         "chat bubbles attach the native long-press effect");
 }
 
+// --- Team group switching: stale loads/snapshots must be ignored ---
+{
+    var guard = new ChatSwitchGuard();
+    var slot = new ChatSubscriptionSlot(guard);
+
+    var a = guard.Begin();
+    Check(guard.IsCurrent(a), "first session is current");
+    var b = guard.Begin();
+    Check(!guard.IsCurrent(a) && guard.IsCurrent(b), "starting B makes A stale");
+    guard.Invalidate();
+    Check(!guard.IsCurrent(b), "Invalidate makes the open session stale");
+
+    var s1 = new CountingDisposable();
+    var t1 = guard.Begin();
+    Check(slot.Attach(t1, s1) && s1.Disposed == 0, "current subscription is kept");
+    var s2 = new CountingDisposable();
+    var t2 = guard.Begin();
+    Check(slot.Attach(t2, s2) && s1.Disposed == 1 && s2.Disposed == 0,
+        "newer subscription replaces and disposes the older one");
+
+    // Rapid taps A -> B -> C: A and B finish subscribing after C started.
+    var sa = new CountingDisposable();
+    var sb = new CountingDisposable();
+    var sc = new CountingDisposable();
+    var ta = guard.Begin();
+    guard.Invalidate();
+    var tb = guard.Begin();
+    guard.Invalidate();
+    var tc = guard.Begin();
+    Check(!slot.Attach(ta, sa) && sa.Disposed == 1, "late subscription from tap A is disposed, not kept");
+    Check(!slot.Attach(tb, sb) && sb.Disposed == 1, "late subscription from tap B is disposed, not kept");
+    Check(slot.Attach(tc, sc) && sc.Disposed == 0 && s2.Disposed == 1, "only tap C's subscription stays live");
+
+    slot.Clear();
+    Check(sc.Disposed == 1, "Clear disposes the live subscription");
+    var late = new CountingDisposable();
+    Check(!slot.Attach(guard.Begin() - 1, late) && late.Disposed == 1, "subscription arriving after page left is disposed");
+    Check(slot.Attach(guard.Begin(), null), "null subscription for the current session is accepted");
+}
+
+if (File.Exists(chatSrc))
+{
+    var src = File.ReadAllText(chatSrc);
+    Check(src.Contains("_chatSwitch.IsCurrent(token)", StringComparison.Ordinal),
+        "ChatPage drops stale chat loads/snapshots after a team switch");
+    Check(src.Contains("_subscription.Attach(token, subscription)", StringComparison.Ordinal),
+        "ChatPage attaches the subscription through the stale-safe slot");
+    Check(src.Contains("SafeApply(", StringComparison.Ordinal),
+        "chat cell binding cannot throw out of cellForItemAtIndexPath");
+}
+
 Console.WriteLine(fails == 0 ? "ALL PASS" : $"{fails} FAILED");
 return fails;
 
@@ -376,4 +427,10 @@ sealed class MemoryThumbCache : IChatImageCache
 
     public Task<string?> GetLocalPathAsync(string? objectPath, CancellationToken cancellationToken = default)
         => Task.FromResult(GetExistingPath(objectPath));
+}
+
+sealed class CountingDisposable : IDisposable
+{
+    public int Disposed;
+    public void Dispose() => Disposed++;
 }
