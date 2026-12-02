@@ -68,6 +68,8 @@ public sealed class ClubPlayerAccess
     /// <summary>"owner", "admin", "coach" or "" (no access).</summary>
     public string Role { get; init; } = "";
     public bool Reachable { get; init; } = true;
+    /// <summary>Set when <see cref="Reachable"/> is false (e.g. a timed-out request).</summary>
+    public string? Error { get; init; }
     public bool CanView => Role is "owner" or "admin" or "coach";
     public bool CanAdd => CanView;
     /// <summary>Edit date of birth, merge, archive, delete.</summary>

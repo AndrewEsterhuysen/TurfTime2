@@ -155,6 +155,8 @@ public partial class SetupPage : ContentPage
 		MatchDatePicker.IsEnabled = _isAdmin;
 		MatchTimePicker.IsEnabled = _isAdmin;
 		ArriveTimePicker.IsEnabled = _isAdmin;
+		OpponentEntry.IsEnabled = _isAdmin;
+		OpponentEntry.IsReadOnly = !_isAdmin;
 		LocationNameEntry.IsEnabled = _isAdmin;
 		LocationNameEntry.IsReadOnly = !_isAdmin;
 		LatitudeEntry.IsEnabled = _isAdmin;
@@ -239,6 +241,7 @@ public partial class SetupPage : ContentPage
 				ArriveTimePicker.Time = fallbackArrive;
 
 			LocationNameEntry.Text = schedule?.LocationName ?? string.Empty;
+			OpponentEntry.Text = schedule?.Opponent ?? string.Empty;
 			LatitudeEntry.Text = schedule?.Latitude ?? string.Empty;
 			LongitudeEntry.Text = schedule?.Longitude ?? string.Empty;
 			MapsLinkEntry.Text = schedule?.MapsLink ?? string.Empty;
@@ -296,6 +299,7 @@ public partial class SetupPage : ContentPage
 			MatchTime = MatchTimePicker.Time.ToString(),
 			ArriveTime = ArriveTimePicker.Time.ToString(),
 			LocationName = LocationNameEntry.Text ?? string.Empty,
+			Opponent = OpponentEntry.Text ?? string.Empty,
 			Latitude = LatitudeEntry.Text ?? string.Empty,
 			Longitude = LongitudeEntry.Text ?? string.Empty,
 			MapsLink = MapsLinkEntry.Text ?? string.Empty,
@@ -331,6 +335,7 @@ public partial class SetupPage : ContentPage
 				Preferences.Set($"setup_match_time_{teamId}", schedule.MatchTime);
 				Preferences.Set($"setup_arrive_time_{teamId}", schedule.ArriveTime);
 				Preferences.Set($"setup_location_name_{teamId}", schedule.LocationName);
+				Preferences.Set($"setup_opponent_{teamId}", schedule.Opponent);
 				Preferences.Set($"setup_latitude_{teamId}", schedule.Latitude);
 				Preferences.Set($"setup_longitude_{teamId}", schedule.Longitude);
 				Preferences.Set($"setup_maps_link_{teamId}", schedule.MapsLink);

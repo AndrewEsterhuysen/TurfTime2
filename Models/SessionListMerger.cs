@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
 
 namespace TurfTime2.Models;
@@ -24,7 +25,7 @@ public static class SessionListMerger
 {
     /// <summary>Summary fields read by the REST list (sessionJson is skipped to keep it small).</summary>
     public static readonly string[] SummaryFieldPaths =
-        ["sessionId", "startTime", "endTime", "location", "matchDuration"];
+        ["sessionId", "startTime", "endTime", "location", "opponent", "matchDuration"];
 
     /// <summary>
     /// Parses one page of a Firestore REST <c>documents.list</c> response.
@@ -66,6 +67,7 @@ public static class SessionListMerger
             StartTime = (start ?? end ?? DateTimeOffset.MinValue).UtcDateTime,
             EndTime = end?.UtcDateTime,
             Location = hasFields ? RestString(f, "location") : "",
+            Opponent = hasFields ? RestString(f, "opponent") : "",
             MatchDuration = (hasFields ? RestInt(f, "matchDuration") : 0) / 60
         };
     }
@@ -87,6 +89,8 @@ public static class SessionListMerger
         var end = parsed?.EndTime ?? SdkTimestamp(data, "endTime");
         var location = parsed?.Location;
         if (string.IsNullOrEmpty(location)) location = SdkString(data, "location");
+        var opponent = parsed?.Opponent;
+        if (string.IsNullOrEmpty(opponent)) opponent = SdkString(data, "opponent");
         var durationSeconds = parsed?.MatchDurationSeconds ?? SdkInt(data, "matchDuration");
         return new SessionSummary
         {
@@ -94,8 +98,70 @@ public static class SessionListMerger
             StartTime = (start ?? end ?? DateTimeOffset.MinValue).UtcDateTime,
             EndTime = end?.UtcDateTime,
             Location = location ?? "",
+            Opponent = opponent ?? "",
             MatchDuration = durationSeconds / 60
         };
+    }
+
+    /// <summary>
+    /// Raw <c>sessionJson</c> from a Firestore REST document GET body.
+    /// When that field is missing, a minimal session JSON is built from the
+    /// document's summary fields so a report can still show score, times and location.
+    /// </summary>
+    public static string? SessionJsonFromRestDocument(string body)
+    {
+        if (string.IsNullOrWhiteSpace(body)) return null;
+        using var json = JsonDocument.Parse(body);
+        var root = json.RootElement;
+        if (!root.TryGetProperty("fields", out var f) || f.ValueKind != JsonValueKind.Object)
+            return null;
+        var raw = RestString(f, "sessionJson");
+        if (!string.IsNullOrWhiteSpace(raw)) return raw;
+        return SynthesizeSessionJson(f, root);
+    }
+
+    /// <summary>
+    /// Whether a local-history JSON object belongs to this team. Same rules as
+    /// <see cref="BelongsToTeam"/>, without deserializing the full session.
+    /// </summary>
+    public static bool BelongsToTeamJson(JsonElement el, string teamId, string? teamName)
+    {
+        var id = JsonString(el, "TeamId") ?? JsonString(el, "teamId");
+        if (!string.IsNullOrWhiteSpace(id))
+            return string.Equals(id, teamId, StringComparison.Ordinal);
+        var name = JsonString(el, "TeamName") ?? JsonString(el, "teamName");
+        return !string.IsNullOrWhiteSpace(teamName)
+               && !string.IsNullOrWhiteSpace(name)
+               && string.Equals(name.Trim(), teamName.Trim(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Minimal report JSON from REST/SDK summary fields when sessionJson is absent.</summary>
+    public static string SynthesizeSessionJson(JsonElement fields, JsonElement doc)
+    {
+        var name = doc.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "";
+        var docId = name.Contains('/') ? name[(name.LastIndexOf('/') + 1)..] : name;
+        var sessionId = RestString(fields, "sessionId");
+        if (string.IsNullOrEmpty(sessionId)) sessionId = docId;
+
+        using var stream = new MemoryStream();
+        using (var w = new Utf8JsonWriter(stream))
+        {
+            w.WriteStartObject();
+            w.WriteString("SessionId", sessionId ?? "");
+            var start = RestTimestamp(fields, "startTime");
+            if (start is not null) w.WriteString("StartTime", start.Value.UtcDateTime.ToString("o"));
+            var end = RestTimestamp(fields, "endTime");
+            if (end is not null) w.WriteString("EndTime", end.Value.UtcDateTime.ToString("o"));
+            var location = RestString(fields, "location");
+            if (!string.IsNullOrEmpty(location)) w.WriteString("Location", location);
+            w.WriteNumber("MatchDurationSeconds", RestInt(fields, "matchDuration"));
+            w.WriteNumber("ScoreUs", RestInt(fields, "scoreUs"));
+            w.WriteNumber("ScoreThem", RestInt(fields, "scoreThem"));
+            var teamName = RestString(fields, "teamName");
+            if (!string.IsNullOrEmpty(teamName)) w.WriteString("TeamName", teamName);
+            w.WriteEndObject();
+        }
+        return Encoding.UTF8.GetString(stream.ToArray());
     }
 
     public static SessionSummary FromSession(GameSession s) => new()
@@ -104,6 +170,7 @@ public static class SessionListMerger
         StartTime = s.StartTime.UtcDateTime,
         EndTime = s.EndTime?.UtcDateTime,
         Location = s.Location ?? "",
+        Opponent = s.Opponent ?? "",
         MatchDuration = s.MatchDurationSeconds / 60
     };
 
@@ -139,6 +206,7 @@ public static class SessionListMerger
                     StartTime = s.StartTime,
                     EndTime = s.EndTime,
                     Location = s.Location ?? "",
+                    Opponent = s.Opponent ?? "",
                     MatchDuration = s.MatchDuration
                 };
                 continue;
@@ -146,6 +214,7 @@ public static class SessionListMerger
             existing.EndTime ??= s.EndTime;
             if (existing.StartTime == DateTime.MinValue) existing.StartTime = s.StartTime;
             if (string.IsNullOrEmpty(existing.Location)) existing.Location = s.Location ?? "";
+            if (string.IsNullOrEmpty(existing.Opponent)) existing.Opponent = s.Opponent ?? "";
             if (existing.MatchDuration == 0) existing.MatchDuration = s.MatchDuration;
         }
 
@@ -223,6 +292,11 @@ public static class SessionListMerger
         catch { /* unknown timestamp type */ }
         return null;
     }
+
+    private static string? JsonString(JsonElement el, string name)
+        => el.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String
+            ? v.GetString()
+            : null;
 
     private static DateTimeOffset? ParseTime(string? raw)
         => raw is not null && DateTimeOffset.TryParse(raw, CultureInfo.InvariantCulture,

@@ -138,6 +138,8 @@ namespace TurfTime2
                 else
                 {
                     System.Diagnostics.Debug.WriteLine($"[App] Team selected: {teamId} - starting at Game page");
+                    if (string.Equals(teamMode, "shared", StringComparison.OrdinalIgnoreCase))
+                        _ = ClubTeamClubSync.BackfillAsync(teamId);
                 }
 
                 // Cold-start deep links (Messages → turf://…) often arrive before Shell is ready.

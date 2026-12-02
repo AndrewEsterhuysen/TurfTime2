@@ -16,32 +16,38 @@ public sealed class GameLoggerService : IGameLoggerService
 
     private readonly ISessionStorageService _storage;
     private readonly IClubPlayerStatsService? _playerStats;
+    private readonly IMatchScheduleService? _schedule;
     private readonly object _lock = new();
 
     public GameSession? CurrentSession { get; private set; }
 
     public event EventHandler<(string TeamId, string SessionId)>? SessionSavedToCloud;
 
-    public GameLoggerService(ISessionStorageService storage, IClubPlayerStatsService? playerStats = null)
+    public GameLoggerService(ISessionStorageService storage, IClubPlayerStatsService? playerStats = null,
+        IMatchScheduleService? schedule = null)
     {
         _storage = storage;
         _playerStats = playerStats;
+        _schedule = schedule;
         TryLoadCurrentSession();
     }
 
     // â”€â”€ Session lifecycle â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
-    public void StartSession(int matchDurationSeconds, int rotationIntervalSeconds, string? location = null)
+    public void StartSession(int matchDurationSeconds, int rotationIntervalSeconds, string? location = null, string? opponent = null)
     {
         // Archive any unfinished session before starting a new one
         if (CurrentSession is not null)
             ArchiveSession(players: null);
 
+        FillFromFixture(ref location, ref opponent);
+
         CurrentSession = new GameSession
         {
             MatchDurationSeconds      = matchDurationSeconds,
             RotationIntervalSeconds   = rotationIntervalSeconds,
-            Location                  = location,
+            Location                  = NullIfEmpty(location),
+            Opponent                  = NullIfEmpty(opponent),
             ScorerAssistEnabled       = GoalScoringOptions.IsScorerAssistEnabled(),
             TeamId                    = NullIfEmpty(Preferences.Get("team_id", string.Empty))
         };
@@ -89,6 +95,18 @@ public sealed class GameLoggerService : IGameLoggerService
         CurrentSession.ScoreThem = scoreThem;
         CurrentSession.TeamName = teamName ?? Preferences.Get("team_name", string.Empty);
         CurrentSession.TeamId ??= NullIfEmpty(Preferences.Get("team_id", string.Empty));
+
+        // If the fixture was filled in after kickoff, copy opponent/venue onto this session only when still empty.
+        if (string.IsNullOrWhiteSpace(CurrentSession.Location) || string.IsNullOrWhiteSpace(CurrentSession.Opponent))
+        {
+            var loc = CurrentSession.Location;
+            var opp = CurrentSession.Opponent;
+            FillFromFixture(ref loc, ref opp);
+            if (string.IsNullOrWhiteSpace(CurrentSession.Location))
+                CurrentSession.Location = loc;
+            if (string.IsNullOrWhiteSpace(CurrentSession.Opponent))
+                CurrentSession.Opponent = opp;
+        }
 
         Log(GameEventType.GameEnded,
             $"Match ended",
@@ -191,7 +209,32 @@ public sealed class GameLoggerService : IGameLoggerService
         }
     }
 
-    private static string? NullIfEmpty(string? s) => string.IsNullOrWhiteSpace(s) ? null : s;
+    private static string? NullIfEmpty(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
+
+    /// <summary>
+    /// Copies venue and opponent from the next-game fixture (Details → Location) when the
+    /// caller did not already supply them. Used at kickoff and, if still empty, at full time.
+    /// </summary>
+    private void FillFromFixture(ref string? location, ref string? opponent)
+    {
+        if (_schedule is null) return;
+        if (!string.IsNullOrWhiteSpace(location) && !string.IsNullOrWhiteSpace(opponent)) return;
+        var teamId = Preferences.Get("team_id", string.Empty);
+        if (string.IsNullOrWhiteSpace(teamId)) return;
+        try
+        {
+            var fixture = _schedule.LoadLocal(teamId);
+            if (fixture is null) return;
+            if (string.IsNullOrWhiteSpace(location))
+                location = NullIfEmpty(fixture.LocationName);
+            if (string.IsNullOrWhiteSpace(opponent))
+                opponent = NullIfEmpty(fixture.Opponent);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[GameLogger] Fixture lookup: {ex.Message}");
+        }
+    }
 
     private void PersistCurrentSession()
     {
