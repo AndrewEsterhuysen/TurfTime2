@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Console checks for the Help page and Welcome page content. Run with dotnet run from this folder -->
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings></PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../Helpers/HelpHtml.cs;../../Helpers/HelpIcons.cs" />
+  </ItemGroup>
+</Project>

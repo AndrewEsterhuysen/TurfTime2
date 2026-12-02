@@ -5,6 +5,56 @@
              NavigationPage.HasNavigationBar="False"
              Shell.NavBarIsVisible="False">
 
+    <ContentPage.Resources>
+        <ResourceDictionary>
+            <!-- Page-scoped styles (keyed, so nothing leaks to other pages). -->
+            <Style x:Key="WSection" TargetType="Label">
+                <Setter Property="FontSize" Value="17" />
+                <Setter Property="FontAttributes" Value="Bold" />
+                <Setter Property="TextColor" Value="#FFFFFF" />
+                <Setter Property="Margin" Value="0,0,0,10" />
+            </Style>
+            <Style x:Key="WCard" TargetType="Border">
+                <Setter Property="BackgroundColor" Value="#161B16" />
+                <Setter Property="Stroke" Value="#2A332A" />
+                <Setter Property="StrokeThickness" Value="1" />
+                <Setter Property="StrokeShape" Value="RoundRectangle 14" />
+                <Setter Property="Padding" Value="14,12" />
+                <Setter Property="Margin" Value="0,0,0,8" />
+            </Style>
+            <Style x:Key="WEmoji" TargetType="Label">
+                <Setter Property="FontSize" Value="22" />
+                <Setter Property="VerticalOptions" Value="Start" />
+                <Setter Property="WidthRequest" Value="32" />
+            </Style>
+            <Style x:Key="WItemTitle" TargetType="Label">
+                <Setter Property="FontSize" Value="15" />
+                <Setter Property="FontAttributes" Value="Bold" />
+                <Setter Property="TextColor" Value="#FFFFFF" />
+            </Style>
+            <Style x:Key="WItemBody" TargetType="Label">
+                <Setter Property="FontSize" Value="13" />
+                <Setter Property="TextColor" Value="#B8B8B8" />
+                <Setter Property="LineBreakMode" Value="WordWrap" />
+            </Style>
+            <Style x:Key="WStepNumber" TargetType="Label">
+                <Setter Property="FontSize" Value="14" />
+                <Setter Property="FontAttributes" Value="Bold" />
+                <Setter Property="TextColor" Value="#FFFFFF" />
+                <Setter Property="HorizontalTextAlignment" Value="Center" />
+                <Setter Property="VerticalTextAlignment" Value="Center" />
+            </Style>
+            <Style x:Key="WStepBadge" TargetType="Border">
+                <Setter Property="BackgroundColor" Value="#1A7F3C" />
+                <Setter Property="StrokeThickness" Value="0" />
+                <Setter Property="StrokeShape" Value="RoundRectangle 14" />
+                <Setter Property="WidthRequest" Value="28" />
+                <Setter Property="HeightRequest" Value="28" />
+                <Setter Property="VerticalOptions" Value="Start" />
+            </Style>
+        </ResourceDictionary>
+    </ContentPage.Resources>
+
     <ContentPage.Background>
         <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
             <GradientStop Color="#0D1F10" Offset="0.0" />
@@ -30,7 +80,7 @@
 
         <!-- Welcome content on top -->
         <ScrollView VerticalOptions="Fill">
-            <VerticalStackLayout Padding="24,48,24,32" Spacing="0">
+            <VerticalStackLayout Padding="20,48,20,32" Spacing="0">
 
                 <!-- App logo / title line -->
                 <Label Text="⏱ Turf Time"
@@ -44,87 +94,172 @@
                        FontSize="14"
                        TextColor="#A0A0A0"
                        HorizontalTextAlignment="Center"
-                       Margin="0,0,0,32" />
+                       Margin="0,0,0,28" />
 
-                <!-- Divider -->
-                <BoxView HeightRequest="1" Color="#333333" Margin="0,0,0,28" />
-
-                <!-- Welcome heading -->
+                <!-- Welcome -->
                 <Label Text="Welcome to Turf Time!"
                        FontSize="22"
                        FontAttributes="Bold"
                        TextColor="#FFFFFF"
                        HorizontalTextAlignment="Center"
-                       Margin="0,0,0,16" />
+                       Margin="0,0,0,12" />
 
-                <!-- Welcome body -->
                 <Label TextColor="#CCCCCC"
                        FontSize="15"
                        LineBreakMode="WordWrap"
                        HorizontalTextAlignment="Center"
-                       Margin="0,0,0,24">
-                    <Label.FormattedText>
-                        <FormattedString>
-                            <Span Text="Built for parents, coaches, and managers — place your lineup on Field View, run fair rotations at a glance, and share the match with your team. Local play always works offline; shared cloud teams add multi-device control with one Admin running the match at a time." />
-                        </FormattedString>
-                    </Label.FormattedText>
-                </Label>
+                       Margin="0,0,0,24"
+                       Text="Built for parents, coaches, and managers — place your lineup on Field View, run fair rotations at a glance, and keep the whole team in the loop. Local play always works offline. Online teams add chat, match-day details and reports, with one team admin running the match at a time." />
 
-                <!-- Current features heading -->
-                <Label Text="✅  What's Available Right Now"
-                       FontSize="17"
-                       FontAttributes="Bold"
-                       TextColor="#FFFFFF"
-                       Margin="0,0,0,10" />
+                <!-- Get started -->
+                <Label Text="Get started" Style="{StaticResource WSection}" />
 
-                <Label TextColor="#C8C8C8"
-                       FontSize="14"
-                       LineBreakMode="WordWrap"
-                       Margin="0,0,0,24">
-                    <Label.FormattedText>
-                        <FormattedString>
-                            <Span Text="🎬  " /><Span Text="Demo Team" FontAttributes="Bold" TextColor="#FFFFFF" /><Span Text=" — first launch includes a ready lineup on Field View so you can Start and try rotations immediately." />
-                            <Span Text="&#10;&#10;" />
-                            <Span Text="🏟️  " /><Span Text="Field View (default)" FontAttributes="Bold" TextColor="#FFFFFF" /><Span Text=" — 4×4 pitch, Goalie, Bench, and Absent. Place players by tap or drag; tokens show short names plus discreet field time." />
-                            <Span Text="&#10;&#10;" />
-                            <Span Text="🔄  " /><Span Text="Fair rotations" FontAttributes="Bold" TextColor="#FFFFFF" /><Span Text=" — Time Based, Sequential, Position Based, or Manual. Match timer, Rotate, and a large Rotation View for clear on/off instructions when you glance at the phone." />
-                            <Span Text="&#10;&#10;" />
-                            <Span Text="🏆  " /><Span Text="Local &amp; shared teams" FontAttributes="Bold" TextColor="#FFFFFF" /><Span Text=" — create or switch teams on device; share via QR offline, or use shared cloud teams with invite codes, Owner / Admin / Member roles, and one match controller." />
-                            <Span Text="&#10;&#10;" />
-                            <Span Text="⚽  " /><Span Text="Scores, goals &amp; reports" FontAttributes="Bold" TextColor="#FFFFFF" /><Span Text=" — log Us/Them scores, optional scorer &amp; assist, and review session reports after the game." />
-                            <Span Text="&#10;&#10;" />
-                            <Span Text="💬  " /><Span Text="Chat, kit, duties &amp; location" FontAttributes="Bold" TextColor="#FFFFFF" /><Span Text=" — shared-team chat (with optional push), match venue schedule, kit notes, and duties under Details." />
-                            <Span Text="&#10;&#10;" />
-                            <Span Text="⏰  " /><Span Text="Match reminders" FontAttributes="Bold" TextColor="#FFFFFF" /><Span Text=" — optional day-before, morning, and time-to-leave notifications from your schedule (Settings → Options)." />
-                        </FormattedString>
-                    </Label.FormattedText>
-                </Label>
+                <Border Style="{StaticResource WCard}">
+                    <VerticalStackLayout Spacing="12">
+                        <Grid ColumnDefinitions="40,*">
+                            <Border Style="{StaticResource WStepBadge}"><Label Text="1" Style="{StaticResource WStepNumber}" /></Border>
+                            <VerticalStackLayout Grid.Column="1" Spacing="2">
+                                <Label Text="Try the Demo Team" Style="{StaticResource WItemTitle}" />
+                                <Label Style="{StaticResource WItemBody}" Text="A ready lineup is waiting on the Game tab. Tap Start and watch the rotations — it stays on your phone." />
+                            </VerticalStackLayout>
+                        </Grid>
+                        <Grid ColumnDefinitions="40,*">
+                            <Border Style="{StaticResource WStepBadge}"><Label Text="2" Style="{StaticResource WStepNumber}" /></Border>
+                            <VerticalStackLayout Grid.Column="1" Spacing="2">
+                                <Label Text="Join your team" Style="{StaticResource WItemTitle}" />
+                                <Label Style="{StaticResource WItemBody}" Text="Got an invite code, QR or link from your coach? Open Settings → Team Selection → Join Team. You join as a team member." />
+                            </VerticalStackLayout>
+                        </Grid>
+                        <Grid ColumnDefinitions="40,*">
+                            <Border Style="{StaticResource WStepBadge}"><Label Text="3" Style="{StaticResource WStepNumber}" /></Border>
+                            <VerticalStackLayout Grid.Column="1" Spacing="2">
+                                <Label Text="Or start your own" Style="{StaticResource WItemTitle}" />
+                                <Label Style="{StaticResource WItemBody}" Text="In Team Selection, create a team — or a club if you look after several teams — then share the invite code. Save the recovery codes it shows you." />
+                            </VerticalStackLayout>
+                        </Grid>
+                    </VerticalStackLayout>
+                </Border>
 
-                <!-- Divider -->
-                <BoxView HeightRequest="1" Color="#2A2A2A" Margin="0,0,0,24" />
+                <!-- What's in the app -->
+                <Label Text="What's in the app" Style="{StaticResource WSection}" Margin="0,16,0,10" />
 
-                <!-- Coming soon heading -->
-                <Label Text="🚀  Coming Soon"
-                       FontSize="17"
-                       FontAttributes="Bold"
-                       TextColor="#FFFFFF"
-                       Margin="0,0,0,10" />
+                <Border Style="{StaticResource WCard}">
+                    <Grid ColumnDefinitions="40,*">
+                        <Label Text="🏟️" Style="{StaticResource WEmoji}" />
+                        <VerticalStackLayout Grid.Column="1" Spacing="2">
+                            <Label Text="Field View" Style="{StaticResource WItemTitle}" />
+                            <Label Style="{StaticResource WItemBody}" Text="4×4 pitch, Goalie, Bench and Absent. Place players by tap or drag; tokens show short names and discreet field time." />
+                        </VerticalStackLayout>
+                    </Grid>
+                </Border>
 
-                <Label TextColor="#B0B0B0"
-                       FontSize="14"
-                       LineBreakMode="WordWrap"
-                       Margin="0,0,0,24">
-                    <Label.FormattedText>
-                        <FormattedString>
-                            <Span Text="🗳️  " /><Span Text="Nominations" FontAttributes="Bold" TextColor="#D0D0D0" /><Span Text=" — player nominations and related Details tools." />
-                            <Span Text="&#10;&#10;" />
-                            <Span Text="…and more as we keep building with your feedback." TextColor="#888888" FontAttributes="Italic" />
-                        </FormattedString>
-                    </Label.FormattedText>
-                </Label>
+                <Border Style="{StaticResource WCard}">
+                    <Grid ColumnDefinitions="40,*">
+                        <Label Text="🔄" Style="{StaticResource WEmoji}" />
+                        <VerticalStackLayout Grid.Column="1" Spacing="2">
+                            <Label Text="Fair rotations" Style="{StaticResource WItemTitle}" />
+                            <Label Style="{StaticResource WItemBody}" Text="Time Based, Sequential, Position Based or Manual. A match timer, a Rotate button and a large Rotation View show who is on and off at a glance." />
+                        </VerticalStackLayout>
+                    </Grid>
+                </Border>
 
-                <!-- Divider -->
-                <BoxView HeightRequest="1" Color="#2A2A2A" Margin="0,0,0,24" />
+                <Border Style="{StaticResource WCard}">
+                    <Grid ColumnDefinitions="40,*">
+                        <Label Text="⚽" Style="{StaticResource WEmoji}" />
+                        <VerticalStackLayout Grid.Column="1" Spacing="2">
+                            <Label Text="Scores, goals &amp; reports" Style="{StaticResource WItemTitle}" />
+                            <Label Style="{StaticResource WItemBody}" Text="Log Us / Them scores with optional scorer and assist. Add the opponent's name on the Details tab and it shows in your match reports, which you can view or email. Online teams see the whole team's history." />
+                        </VerticalStackLayout>
+                    </Grid>
+                </Border>
+
+                <Border Style="{StaticResource WCard}">
+                    <Grid ColumnDefinitions="40,*">
+                        <Label Text="🗳️" Style="{StaticResource WEmoji}" />
+                        <VerticalStackLayout Grid.Column="1" Spacing="2">
+                            <Label Text="Player of the match" Style="{StaticResource WItemTitle}" />
+                            <Label Style="{StaticResource WItemBody}" Text="After each game, everyone on an online team gets a private vote for 24 hours. The winner goes in the report." />
+                        </VerticalStackLayout>
+                    </Grid>
+                </Border>
+
+                <Border Style="{StaticResource WCard}">
+                    <Grid ColumnDefinitions="40,*">
+                        <Label Text="💬" Style="{StaticResource WEmoji}" />
+                        <VerticalStackLayout Grid.Column="1" Spacing="2">
+                            <Label Text="Team chat &amp; photos" Style="{StaticResource WItemTitle}" />
+                            <Label Style="{StaticResource WItemBody}" Text="Chat with your team, share photos from the camera or library, and press and hold a message to react or reply. Optional push notifications." />
+                        </VerticalStackLayout>
+                    </Grid>
+                </Border>
+
+                <Border Style="{StaticResource WCard}">
+                    <Grid ColumnDefinitions="40,*">
+                        <Label Text="📋" Style="{StaticResource WEmoji}" />
+                        <VerticalStackLayout Grid.Column="1" Spacing="2">
+                            <Label Text="Match-day details" Style="{StaticResource WItemTitle}" />
+                            <Label Style="{StaticResource WItemBody}" Text="Location, Kit and Duties live on the Details tab for everyone on the team. Optional reminders: the day before, the morning of, and time to leave (Settings → Options)." />
+                        </VerticalStackLayout>
+                    </Grid>
+                </Border>
+
+                <Border Style="{StaticResource WCard}">
+                    <Grid ColumnDefinitions="40,*">
+                        <Label Text="📊" Style="{StaticResource WEmoji}" />
+                        <VerticalStackLayout Grid.Column="1" Spacing="2">
+                            <Label Text="Club players &amp; stats" Style="{StaticResource WItemTitle}" />
+                            <Label Style="{StaticResource WItemBody}" Text="Clubs keep one player list, assign players to teams, and build up goals, assists, field time and player-of-the-match wins season by season." />
+                        </VerticalStackLayout>
+                    </Grid>
+                </Border>
+
+                <!-- Who can do what -->
+                <Label Text="Who can do what" Style="{StaticResource WSection}" Margin="0,16,0,10" />
+
+                <Border Style="{StaticResource WCard}">
+                    <VerticalStackLayout Spacing="10">
+                        <Label LineBreakMode="WordWrap" FontSize="13" TextColor="#B8B8B8">
+                            <Label.FormattedText>
+                                <FormattedString>
+                                    <Span Text="Team member" FontAttributes="Bold" TextColor="#FFFFFF" /><Span Text=" — follows the game, uses chat, votes for player of the match." />
+                                </FormattedString>
+                            </Label.FormattedText>
+                        </Label>
+                        <Label LineBreakMode="WordWrap" FontSize="13" TextColor="#B8B8B8">
+                            <Label.FormattedText>
+                                <FormattedString>
+                                    <Span Text="Team admin" FontAttributes="Bold" TextColor="#FFFFFF" /><Span Text=" — the coach or manager: runs the match, edits Details and the roster, invites and manages members." />
+                                </FormattedString>
+                            </Label.FormattedText>
+                        </Label>
+                        <Label LineBreakMode="WordWrap" FontSize="13" TextColor="#B8B8B8">
+                            <Label.FormattedText>
+                                <FormattedString>
+                                    <Span Text="Club admin" FontAttributes="Bold" TextColor="#FFFFFF" /><Span Text=" — looks after the club's teams and players. Runs a team only when it has no team admin, and never runs the game clock or reads chat unless they are on the team." />
+                                </FormattedString>
+                            </Label.FormattedText>
+                        </Label>
+                        <Label LineBreakMode="WordWrap" FontSize="13" TextColor="#B8B8B8">
+                            <Label.FormattedText>
+                                <FormattedString>
+                                    <Span Text="Club owner" FontAttributes="Bold" TextColor="#FFFFFF" /><Span Text=" — created the club. The only one who adds or removes club admins, can remove a team admin, and holds the club recovery code." />
+                                </FormattedString>
+                            </Label.FormattedText>
+                        </Label>
+                        <Label LineBreakMode="WordWrap" FontSize="12" TextColor="#8FD1A2" Text="Full details: Help tab → Roles in plain English." />
+                    </VerticalStackLayout>
+                </Border>
+
+                <!-- Recovery codes tip -->
+                <Border Style="{StaticResource WCard}" Margin="0,8,0,24">
+                    <Grid ColumnDefinitions="40,*">
+                        <Label Text="🔑" Style="{StaticResource WEmoji}" />
+                        <VerticalStackLayout Grid.Column="1" Spacing="2">
+                            <Label Text="Save your recovery codes" Style="{StaticResource WItemTitle}" />
+                            <Label Style="{StaticResource WItemBody}" Text="When you create a team or club the app shows recovery codes once. Keep them somewhere safe, outside your phone — they are how you get back in on a new phone." />
+                        </VerticalStackLayout>
+                    </Grid>
+                </Border>
 
                 <!-- Closing call-to-action -->
                 <Label Text="Join Us on the Journey! 🌱"
@@ -143,7 +278,7 @@
                         <FormattedString>
                             <Span Text="Turf Time is actively growing, and your experience on the pitch shapes every feature we build. You're not just using an app — " />
                             <Span Text="you're part of its story." FontAttributes="Bold" TextColor="#FFFFFF" />
-                            <Span Text=" Share feedback and ideas anytime — they help us prioritise what truly adds value. Game on! 🎉" />
+                            <Span Text=" Share feedback and ideas anytime. Game on! 🎉" />
                         </FormattedString>
                     </Label.FormattedText>
                 </Label>
@@ -152,7 +287,7 @@
                        FontSize="13"
                        LineBreakMode="WordWrap"
                        HorizontalTextAlignment="Center"
-                       Margin="0,0,0,36">
+                       Margin="0,0,0,28">
                     <Label.FormattedText>
                         <FormattedString>
                             <Span Text="Feature requests &amp; bug reports: " TextColor="#A0A0A0" />
