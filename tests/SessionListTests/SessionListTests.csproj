@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Console checks for SessionListMerger (Nominations/Reports cloud+local merge). Run with dotnet run from this folder -->
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings></PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../Models/SessionListMerger.cs;../../Models/GameSession.cs;../../Models/GameEvent.cs;../../Models/GameEventType.cs;../../Helpers/MatchGoalsReport.cs" />
+  </ItemGroup>
+</Project>

@@ -9,9 +9,20 @@
     <ContentPage.Style>
         <StaticResource Key="PvPage" />
     </ContentPage.Style>
-    <Grid RowDefinitions="Auto,Auto,*">
+    <Grid RowDefinitions="Auto,Auto,Auto,*">
+        <!-- Load error / cloud-unavailable notice -->
+        <Border x:Name="NoticeCard" Style="{StaticResource PvCardWarning}" Grid.Row="0"
+                Margin="16,16,16,0" Padding="12,8" IsVisible="False">
+            <VerticalStackLayout Spacing="8">
+                <Label x:Name="NoticeLabel" Style="{StaticResource PvWarningText}" FontFamily="InterSemiBold"
+                       HorizontalTextAlignment="Center" />
+                <Button x:Name="RetryButton" Style="{StaticResource PvButtonOutline}" Text="Try again"
+                        IsVisible="False" Clicked="OnRetryClicked" />
+            </VerticalStackLayout>
+        </Border>
+
         <!-- Game Selection Picker -->
-        <Border Style="{StaticResource PvCard}" Grid.Row="0" Margin="16,16,16,0">
+        <Border Style="{StaticResource PvCard}" Grid.Row="1" Margin="16,16,16,0">
             <VerticalStackLayout Spacing="8">
                 <Label Style="{StaticResource PvCardTitle}" Text="Select Game" HorizontalOptions="Start"/>
                 <Picker Style="{StaticResource PvPicker}" x:Name="GameSessionPicker" Title="Choose a completed game..." SelectedIndexChanged="OnGameSessionSelected"/>
@@ -19,7 +30,7 @@
         </Border>
 
         <!-- Button Container -->
-        <VerticalStackLayout Grid.Row="1" 
+        <VerticalStackLayout Grid.Row="2" 
                            Padding="16,16,16,8" 
                            Spacing="8"
                            x:Name="ButtonContainer">
@@ -49,7 +60,7 @@
         </VerticalStackLayout>
 
         <!-- WebView for HTML Report Display -->
-        <WebView Grid.Row="2" 
+        <WebView Grid.Row="3" 
                  x:Name="ReportWebView"
                  BackgroundColor="White" />
     </Grid>

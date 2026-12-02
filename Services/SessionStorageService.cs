@@ -248,14 +248,30 @@ public sealed class SessionStorageService : ISessionStorageService
 
     public async Task<GameSession?> LoadSessionAsync(string teamId, string sessionId)
     {
+        var json = await LoadSessionJsonAsync(teamId, sessionId).ConfigureAwait(false);
+        if (string.IsNullOrEmpty(json)) return null;
+        try
+        {
+            return JsonSerializer.Deserialize<GameSession>(json, SessionJsonOptions);
+        }
+        catch (Exception ex)
+        {
+            Log($"LoadSession parse failed: {ex.GetType().Name}: {ex.Message}");
+            return null;
+        }
+    }
+
+    public async Task<string?> LoadSessionJsonAsync(string teamId, string sessionId)
+    {
         if (string.IsNullOrWhiteSpace(teamId) || string.IsNullOrWhiteSpace(sessionId))
             return null;
 
+        var local = LoadLocalSessionJson(sessionId);
         if (IsLocalOnlyTeam(teamId))
-            return LoadLocalSession(sessionId);
+            return local;
 
         if (await _auth.EnsureSignedInAsync().ConfigureAwait(false) is null)
-            return null;
+            return local;
 
         try
         {
@@ -263,11 +279,94 @@ public sealed class SessionStorageService : ISessionStorageService
                 .GetDocumentSnapshotAsync<Dictionary<string, object>>()
                 .ConfigureAwait(false);
             FirestoreUsageMeter.RecordSdk("Get", "Session");
-            return ParseSessionData(snap?.Data);
+            var raw = RawSessionJsonFromSdk(snap?.Data);
+            if (!string.IsNullOrEmpty(raw))
+            {
+                Log($"LoadSession SDK ok: {sessionId}");
+                return raw;
+            }
+            Log($"LoadSession SDK empty for {sessionId}, trying REST");
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"[SessionStorage] LoadSession: {ex.Message}");
+            Log($"LoadSession SDK failed: {ex.GetType().Name}: {ex.Message}");
+        }
+
+        try
+        {
+            var raw = await GetSessionJsonViaRestAsync(teamId, sessionId).ConfigureAwait(false);
+            if (!string.IsNullOrEmpty(raw))
+            {
+                Log($"LoadSession REST ok: {sessionId}");
+                return raw;
+            }
+        }
+        catch (Exception ex)
+        {
+            Log($"LoadSession REST failed: {ex.GetType().Name}: {ex.Message}");
+        }
+
+        if (!string.IsNullOrEmpty(local))
+            Log($"LoadSession falling back to local history: {sessionId}");
+        return local;
+    }
+
+    /// <summary>Firestore REST documents.get of teams/{teamId}/sessions/{sessionId} (full doc, including sessionJson).</summary>
+    private async Task<string?> GetSessionJsonViaRestAsync(string teamId, string sessionId)
+    {
+        var token = await _auth.GetIdTokenAsync(forceRefresh: false).ConfigureAwait(false);
+        if (string.IsNullOrEmpty(token))
+            token = await _auth.GetIdTokenAsync(forceRefresh: true).ConfigureAwait(false);
+        if (string.IsNullOrEmpty(token))
+            throw new InvalidOperationException("No Firebase id token");
+
+        var url = $"https://firestore.googleapis.com/v1/projects/{FirebaseProjectId}/databases/(default)/documents/teams/"
+                  + $"{Uri.EscapeDataString(teamId)}/sessions/{Uri.EscapeDataString(sessionId)}";
+        using var req = new HttpRequestMessage(HttpMethod.Get, url);
+        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        using var resp = await RestHttp.SendAsync(req).ConfigureAwait(false);
+        var body = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+        FirestoreUsageMeter.RecordRestBody("GET", url, body);
+        if (resp.StatusCode == HttpStatusCode.NotFound) return null;
+        if (!resp.IsSuccessStatusCode)
+            throw new HttpRequestException(
+                $"session get {(int)resp.StatusCode}: {body[..Math.Min(200, body.Length)]}", null, resp.StatusCode);
+        return SessionListMerger.SessionJsonFromRestDocument(body);
+    }
+
+    private static string? RawSessionJsonFromSdk(IDictionary<string, object>? data)
+    {
+        if (data is null || data.Count == 0) return null;
+        if (data.TryGetValue("sessionJson", out var rawObj) && rawObj is not null)
+        {
+            var raw = rawObj.ToString();
+            if (!string.IsNullOrEmpty(raw)) return raw;
+        }
+        return null;
+    }
+
+    /// <summary>Raw local-history JSON for one session, so report event Details are preserved.</summary>
+    private static string? LoadLocalSessionJson(string sessionId)
+    {
+        try
+        {
+            var raw = Preferences.Get("roster.sessionHistory.v1", string.Empty);
+            if (string.IsNullOrEmpty(raw)) return null;
+            using var doc = JsonDocument.Parse(raw);
+            if (doc.RootElement.ValueKind != JsonValueKind.Array) return null;
+            foreach (var el in doc.RootElement.EnumerateArray())
+            {
+                var id = el.TryGetProperty("SessionId", out var p) || el.TryGetProperty("sessionId", out p)
+                    ? p.GetString() ?? ""
+                    : "";
+                if (string.Equals(id, sessionId, StringComparison.Ordinal))
+                    return el.GetRawText();
+            }
+            return null;
+        }
+        catch (Exception ex)
+        {
+            Log($"Local session JSON read failed: {ex.GetType().Name}: {ex.Message}");
             return null;
         }
     }
