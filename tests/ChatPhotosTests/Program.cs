@@ -341,6 +341,45 @@ if (File.Exists(chatSrc))
         "chat cell binding cannot throw out of cellForItemAtIndexPath");
 }
 
+// --- Chat long-press effect must be registered (TestFlight 87/88 crash) ---
+{
+    var mauiSrc = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(chatSrc)!, "..", "MauiProgram.cs"));
+    Check(File.Exists(mauiSrc), "MauiProgram.cs is next to the project");
+    if (File.Exists(mauiSrc))
+    {
+        var m = File.ReadAllText(mauiSrc);
+        Check(m.Contains(".ConfigureEffects(", StringComparison.Ordinal),
+            "MauiProgram registers effects (EffectsFactory service exists)");
+        Check(m.Contains("effects.Add<Helpers.ChatLongPressEffect, TurfTime2.Platforms.iOS.ChatLongPressPlatformEffect>()", StringComparison.Ordinal),
+            "iOS chat long-press effect is registered");
+        Check(m.Contains("effects.Add<Helpers.ChatLongPressEffect, TurfTime2.ChatLongPressPlatformEffect>()", StringComparison.Ordinal),
+            "Android chat long-press effect is registered");
+        Check(m.Contains("MarshalManagedException", StringComparison.Ordinal) && m.Contains("SaveCrash(", StringComparison.Ordinal),
+            "UIKit-marshalled managed exceptions are saved for the next launch");
+    }
+}
+
+// --- Crash log file ---
+{
+    var dir = Path.Combine(Path.GetTempPath(), "crashlog-test-" + Guid.NewGuid().ToString("N"));
+    Exception boom;
+    try { throw new InvalidOperationException("No service for type 'EffectsFactory' has been registered."); }
+    catch (Exception e) { boom = e; }
+    var text = CrashLog.Format(boom, "MarshalManagedException", new DateTimeOffset(2026, 12, 2, 22, 17, 48, TimeSpan.FromHours(11)), "3.9.1 (89)");
+    Check(text.Contains("Source: MarshalManagedException") && text.Contains("Version: 3.9.1 (89)") && text.Contains("2026-12-02 22:17:48 +11:00"),
+        "crash text has source, version and local time");
+    Check(CrashLog.Summary(text).StartsWith("System.InvalidOperationException: No service for type 'EffectsFactory'", StringComparison.Ordinal),
+        "summary is the exception type and message: " + CrashLog.Summary(text));
+    Check(CrashLog.ReadAndClear(dir) is null, "no crash file -> null");
+    CrashLog.Write(dir, text);
+    Check(CrashLog.ReadAndClear(dir) == text, "crash text round-trips through the file");
+    Check(CrashLog.ReadAndClear(dir) is null, "crash text is shown only once");
+    var big = CrashLog.Format(new Exception(new string('x', 20000)), "AppDomain", DateTimeOffset.Now);
+    Check(big.Length <= CrashLog.MaxLength + 20, "crash text is capped");
+    Check(CrashLog.Summary(CrashLog.Format(null, "AppDomain", DateTimeOffset.Now)) == "(no exception object)", "null exception summary");
+    try { Directory.Delete(dir, true); } catch { }
+}
+
 Console.WriteLine(fails == 0 ? "ALL PASS" : $"{fails} FAILED");
 return fails;
 
