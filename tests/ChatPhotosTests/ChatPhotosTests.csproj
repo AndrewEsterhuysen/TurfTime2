@@ -7,6 +7,6 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../Helpers/ChatImageSizer.cs;../../Helpers/ChatMessageParser.cs;../../Helpers/ChatPhotoUi.cs;../../Helpers/ChatBubbleGestures.cs;../../Helpers/FirebaseStorageUrls.cs;../../Services/IChatService.cs;../../Services/IChatImageProcessor.cs;../../Services/IChatImageCache.cs" />
+    <Compile Include="../../Helpers/ChatImageSizer.cs;../../Helpers/ChatMessageParser.cs;../../Helpers/ChatPhotoUi.cs;../../Helpers/ChatBubbleGestures.cs;../../Helpers/ChatSwitchGuard.cs;../../Helpers/CrashLog.cs;../../Helpers/FirebaseStorageUrls.cs;../../Services/IChatService.cs;../../Services/IChatImageProcessor.cs;../../Services/IChatImageCache.cs" />
   </ItemGroup>
 </Project>

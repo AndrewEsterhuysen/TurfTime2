@@ -98,6 +98,42 @@ namespace TurfTime2
             _ = RescheduleMatchRemindersAsync();
         }
 
+        /// <summary>
+        /// If the previous run crashed with a managed exception, show it once so it can be
+        /// shared with the developer (TestFlight crash logs do not include .NET text).
+        /// </summary>
+        private static async Task ShowLastCrashAsync()
+        {
+            try
+            {
+                var text = CrashLog.ReadAndClear(FileSystem.AppDataDirectory);
+                if (text is null)
+                    return;
+                await Task.Delay(2500);
+                await MainThread.InvokeOnMainThreadAsync(async () =>
+                {
+                    var page = Shell.Current?.CurrentPage ?? Current?.Windows.FirstOrDefault()?.Page;
+                    if (page is null)
+                        return;
+                    var share = await page.DisplayAlert(
+                        "The app closed unexpectedly",
+                        "Error details were saved:\n\n" + CrashLog.Summary(text)
+                            + "\n\nShare them with the developer?",
+                        "Share", "Not now");
+                    if (share)
+                        await Share.Default.RequestAsync(new ShareTextRequest
+                        {
+                            Title = "TurfTimer crash details",
+                            Text = text
+                        });
+                });
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[App] Show last crash: {ex.Message}");
+            }
+        }
+
         protected override Window CreateWindow(IActivationState? activationState)
         {
             var appShell = new AppShell();
@@ -106,6 +142,8 @@ namespace TurfTime2
             appShell.Loaded += async (s, e) =>
             {
                 await EnsureDemoTeamOnFirstRunAsync();
+
+                _ = ShowLastCrashAsync();
 
                 // Require a display name before Welcome / deep-link join so Chat and
                 // shared-team join always have a name ready (first launch or cleared prefs).

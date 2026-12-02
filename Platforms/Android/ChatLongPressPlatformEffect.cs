@@ -4,9 +4,6 @@ using Microsoft.Maui.Controls.Platform;
 using TurfTime2.Helpers;
 using AView = Android.Views.View;
 
-[assembly: ResolutionGroupName(ChatLongPressEffect.ResolutionGroup)]
-[assembly: ExportEffect(typeof(TurfTime2.ChatLongPressPlatformEffect), ChatLongPressEffect.EffectUniqueName)]
-
 namespace TurfTime2;
 
 /// <summary>
@@ -15,7 +12,7 @@ namespace TurfTime2;
 /// ACTION_CANCEL) never opens the menu. Touches are not consumed, so
 /// scrolling and a short tap on the photo keep working.
 /// </summary>
-public sealed class ChatLongPressPlatformEffect : PlatformEffect<ViewGroup, AView>
+public sealed class ChatLongPressPlatformEffect : PlatformEffect
 {
     global::Android.OS.Handler? _handler;
     Action? _pending;

@@ -3,9 +3,6 @@ using UIKit;
 using Microsoft.Maui.Controls.Platform;
 using TurfTime2.Helpers;
 
-[assembly: ResolutionGroupName(ChatLongPressEffect.ResolutionGroup)]
-[assembly: ExportEffect(typeof(TurfTime2.Platforms.iOS.ChatLongPressPlatformEffect), ChatLongPressEffect.EffectUniqueName)]
-
 namespace TurfTime2.Platforms.iOS;
 
 /// <summary>
@@ -13,7 +10,7 @@ namespace TurfTime2.Platforms.iOS;
 /// CollectionView scroll fails the recognizer instead of opening the menu.
 /// CancelsTouchesInView is false so a failed press does not block scrolling.
 /// </summary>
-public sealed class ChatLongPressPlatformEffect : PlatformEffect<UIView, UIView>
+public sealed class ChatLongPressPlatformEffect : PlatformEffect
 {
     UILongPressGestureRecognizer? _recognizer;
 
