@@ -75,6 +75,7 @@ public sealed class SessionStorageService : ISessionStorageService
                 ["scoreThem"] = session.ScoreThem,
                 ["teamName"] = session.TeamName ?? string.Empty,
                 ["location"] = session.Location ?? string.Empty,
+                ["opponent"] = session.Opponent ?? string.Empty,
                 ["sessionJson"] = sessionJson
             };
 
@@ -397,6 +398,7 @@ public sealed class SessionStorageService : ISessionStorageService
                     StartTime = s.StartTime.UtcDateTime,
                     EndTime = s.EndTime?.UtcDateTime,
                     Location = s.Location ?? string.Empty,
+                    Opponent = s.Opponent ?? string.Empty,
                     MatchDuration = s.MatchDurationSeconds / 60
                 })
                 .ToList();
@@ -446,6 +448,7 @@ public sealed class SessionStorageService : ISessionStorageService
                     StartTime = session.StartTime.UtcDateTime,
                     EndTime = session.EndTime?.UtcDateTime,
                     Location = session.Location ?? string.Empty,
+                    Opponent = session.Opponent ?? string.Empty,
                     MatchDuration = session.MatchDurationSeconds / 60
                 });
             }

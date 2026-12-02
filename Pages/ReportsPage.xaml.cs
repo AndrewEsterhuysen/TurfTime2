@@ -1,5 +1,6 @@
 ﻿using System.Text;
 using System.Text.Json;
+using TurfTime2.Helpers;
 using TurfTime2.Models;
 using TurfTime2.Services;
 
@@ -155,6 +156,14 @@ public partial class ReportsPage : ContentPage
                 if (sessionEl.TryGetProperty("MatchDurationSeconds", out var mdProp) || sessionEl.TryGetProperty("matchDurationSeconds", out mdProp))
                     mdProp.TryGetInt32(out matchDuration);
 
+                var location = "";
+                if (sessionEl.TryGetProperty("Location", out var locProp) || sessionEl.TryGetProperty("location", out locProp))
+                    location = locProp.ValueKind == JsonValueKind.String ? locProp.GetString() ?? "" : "";
+
+                var opponent = "";
+                if (sessionEl.TryGetProperty("Opponent", out var oppProp) || sessionEl.TryGetProperty("opponent", out oppProp))
+                    opponent = oppProp.ValueKind == JsonValueKind.String ? oppProp.GetString() ?? "" : "";
+
                 if (string.IsNullOrEmpty(sessionId)) continue;
 
                 var summary = new SessionSummary
@@ -162,6 +171,8 @@ public partial class ReportsPage : ContentPage
                     SessionId     = sessionId,
                     StartTime     = startTime.Kind == DateTimeKind.Utc ? startTime.ToLocalTime() : startTime,
                     EndTime       = endTime is { } et2 && et2.Kind == DateTimeKind.Utc ? et2.ToLocalTime() : endTime,
+                    Location      = location,
+                    Opponent      = opponent,
                     // SessionSummary.MatchDuration is minutes (same as the cloud merge helper).
                     MatchDuration = matchDuration / 60
                 };
@@ -196,10 +207,8 @@ public partial class ReportsPage : ContentPage
         foreach (var session in availableReports)
         {
             var start = session.StartTime.Kind == DateTimeKind.Utc ? session.StartTime.ToLocalTime() : session.StartTime;
-            var displayText = $"{start:MMM dd, yyyy h:mm tt}";
-            if (session.MatchDuration > 0)
-                displayText += $" ({session.MatchDuration} min)";
-            GameSessionPicker.Items.Add(displayText);
+            GameSessionPicker.Items.Add(
+                MatchOpponentDisplay.PickerLabel(start, session.Opponent, session.MatchDuration));
         }
 
         // Enable picker and auto-select the most recent game (first item)
@@ -484,6 +493,11 @@ public partial class ReportsPage : ContentPage
                 teamName = Preferences.Get("team_name", "");
             if (!string.IsNullOrWhiteSpace(teamName))
                 sb.AppendLine($"    <div style='text-align:center; font-size:22px; font-weight:bold; color:#1b5e20; margin-top:-20px; margin-bottom:20px;'>{teamName}</div>");
+
+            var opponent = MatchOpponentDisplay.FromSessionJson(root);
+            var vsLine = MatchOpponentDisplay.FormatVs(opponent);
+            if (vsLine is not null)
+                sb.AppendLine($"    <div style='text-align:center; font-size:18px; font-weight:bold; color:#2e7d32; margin-top:-12px; margin-bottom:20px;'>{vsLine}</div>");
 
             // Match Summary Section
             sb.AppendLine("    <div class='section'>");

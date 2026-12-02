@@ -21,6 +21,7 @@ public sealed class GameViewModel : INotifyPropertyChanged, IDisposable
     // ── Dependencies ──────────────────────────────────────────────────────
     private readonly IGameTimerService    _timer;
     private readonly IGameLoggerService   _logger;
+    private readonly IMatchScheduleService? _schedule;
     private readonly ICloudRosterService  _cloud;
 
     // ── Observable collections ────────────────────────────────────────────
@@ -217,11 +218,13 @@ public sealed class GameViewModel : INotifyPropertyChanged, IDisposable
     public GameViewModel(
         IGameTimerService   timer,
         IGameLoggerService  logger,
-        ICloudRosterService cloud)
+        ICloudRosterService cloud,
+        IMatchScheduleService? schedule = null)
     {
         _timer  = timer;
         _logger = logger;
         _cloud  = cloud;
+        _schedule = schedule;
         _logger.SessionSavedToCloud += OnSessionSavedToCloud;
 
         // Restore countdown preset persisted from the previous session.
@@ -2519,9 +2522,27 @@ public sealed class GameViewModel : INotifyPropertyChanged, IDisposable
             SaveStartConfiguration();
             _initialArrangementDone = true;
             SeedRotationQueues();
+            string? location = null;
+            string? opponent = null;
+            var teamId = Preferences.Get("team_id", string.Empty);
+            if (_schedule is not null && !string.IsNullOrWhiteSpace(teamId))
+            {
+                try
+                {
+                    var fixture = _schedule.LoadLocal(teamId);
+                    location = string.IsNullOrWhiteSpace(fixture?.LocationName) ? null : fixture!.LocationName.Trim();
+                    opponent = string.IsNullOrWhiteSpace(fixture?.Opponent) ? null : fixture!.Opponent.Trim();
+                }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine($"[GameViewModel] Fixture at kickoff: {ex.Message}");
+                }
+            }
             _logger.StartSession(
                 _timer.MatchDurationSeconds,
-                _timer.CountdownPresetSeconds);
+                _timer.CountdownPresetSeconds,
+                location,
+                opponent);
 
             // Claim single-controller lock for shared multi-admin games.
             ClaimControllerIfNeeded();

@@ -22,6 +22,10 @@ public sealed class MatchSchedule
     public string ArriveTime { get; set; } = string.Empty;
 
     public string LocationName { get; set; } = string.Empty;
+
+    /// <summary>Opposing team name for the next fixture. Empty when not set.</summary>
+    public string Opponent { get; set; } = string.Empty;
+
     public string Latitude { get; set; } = string.Empty;
     public string Longitude { get; set; } = string.Empty;
     public string MapsLink { get; set; } = string.Empty;
