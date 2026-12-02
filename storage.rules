@@ -1,0 +1,69 @@
+rules_version = '2';
+
+// Turf Time — Firebase Storage rules for team chat photos.
+// Do not deploy until Andrew provisions Storage and approves this file.
+// Deploy: firebase deploy --only storage --project turf-timer
+//
+// Paths: teams/{teamId}/chat/{messageId}/full.jpg
+//        teams/{teamId}/chat/{messageId}/thumb.jpg
+// messageId is {authorUid}_{guid} so create/delete can be limited to the author
+// before the Firestore message exists (uploads happen first).
+
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isTeamMember(teamId) {
+      return signedIn()
+        && firestore.exists(/databases/(default)/documents/teams/$(teamId)/members/$(request.auth.uid));
+    }
+
+    function isTeamAdmin(teamId) {
+      return signedIn()
+        && firestore.exists(/databases/(default)/documents/teams/$(teamId)/members/$(request.auth.uid))
+        && firestore.get(/databases/(default)/documents/teams/$(teamId)/members/$(request.auth.uid)).data.role == 'admin';
+    }
+
+    function isTeamOwner(teamId) {
+      return signedIn()
+        && firestore.exists(/databases/(default)/documents/teams/$(teamId)/metadata/info)
+        && firestore.get(/databases/(default)/documents/teams/$(teamId)/metadata/info).data.createdBy == request.auth.uid;
+    }
+
+    function isOwnMessagePath(messageId) {
+      return signedIn()
+        && messageId.size() > request.auth.uid.size() + 1
+        && messageId[0:request.auth.uid.size()] == request.auth.uid
+        && messageId[request.auth.uid.size():request.auth.uid.size() + 1] == '_';
+    }
+
+    function isChatPhotoFile(fileName) {
+      return fileName == 'full.jpg' || fileName == 'thumb.jpg';
+    }
+
+    match /teams/{teamId}/chat/{messageId}/{fileName} {
+      allow read: if isTeamMember(teamId) || isTeamOwner(teamId);
+
+      // Content uploads (including overwrites) are evaluated as create, not
+      // update. allow update only covers metadata changes. resource is set
+      // for an overwrite only if object versioning is enabled on the bucket.
+      // Do not deploy this change until Andrew approves; versioning may also
+      // need to be turned on for the deny-overwrite check to take effect.
+      allow create: if isTeamMember(teamId)
+        && isOwnMessagePath(messageId)
+        && isChatPhotoFile(fileName)
+        && request.resource.contentType.matches('image/.*')
+        && request.resource.size < 2 * 1024 * 1024
+        && resource == null;
+
+      allow update: if false;
+
+      allow delete: if isTeamAdmin(teamId)
+        || isTeamOwner(teamId)
+        || (isTeamMember(teamId) && isOwnMessagePath(messageId));
+    }
+  }
+}

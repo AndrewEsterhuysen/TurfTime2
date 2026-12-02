@@ -17,6 +17,10 @@ public partial class ChatPage : ContentPage
 	private readonly Dictionary<string, string> _memberNames = new(StringComparer.Ordinal);
 	private IChatService? _chat;
 	private IFirebaseAuthService? _auth;
+	private IChatImageProcessor? _processor;
+	private IChatImageCache? _cache;
+	private bool _suppressImageTap;
+	private long _lastMenuOpenTicks;
 	private IDisposable? _subscription;
 	private string _teamId = string.Empty;
 	private string _myUid = string.Empty;
@@ -25,8 +29,6 @@ public partial class ChatPage : ContentPage
 	private bool _isAdmin;
 	private ChatMessage? _replyTo;
 	private ChatMessage? _pinned;
-	private DateTime _pointerDownUtc;
-	private ChatMessage? _pointerMessage;
 	private int _rebuildGeneration;
 	/// <summary>True while a modal pushed from Chat (e.g. reaction picker) is open; its dismissal re-fires OnAppearing.</summary>
 	private bool _returningFromModal;
@@ -306,6 +308,8 @@ public partial class ChatPage : ContentPage
 			?? Application.Current?.Handler?.MauiContext?.Services;
 		_chat ??= services?.GetService<IChatService>();
 		_auth ??= services?.GetService<IFirebaseAuthService>();
+		_processor ??= services?.GetService<IChatImageProcessor>();
+		_cache ??= services?.GetService<IChatImageCache>();
 	}
 
 	private async Task StartChatAsync()
@@ -342,6 +346,11 @@ public partial class ChatPage : ContentPage
 			_teamId,
 			msgs => MainThread.BeginInvokeOnMainThread(() =>
 			{
+				var previous = _messages.ToList();
+				var pending = previous
+					.Where(m => m.UploadState is ChatUploadState.Sending or ChatUploadState.Failed)
+					.ToList();
+				ChatPhotoUi.PreserveLocalPreview(previous, msgs);
 				_messages.Clear();
 				foreach (var m in msgs)
 				{
@@ -351,6 +360,14 @@ public partial class ChatPage : ContentPage
 					m.SenderName = display;
 					_messages.Add(m);
 				}
+
+				foreach (var local in pending)
+				{
+					if (_messages.Any(m => string.Equals(m.Id, local.Id, StringComparison.Ordinal)))
+						continue;
+					_messages.Add(local);
+				}
+								_messages.Sort((a, b) => Nullable.Compare(a.Timestamp, b.Timestamp));
 
 				RebuildList();
 				ChatBadgeHelper.UpdateFromMessages(_teamId, _messages);
@@ -429,7 +446,7 @@ public partial class ChatPage : ContentPage
 
 		PinnedBar.IsVisible = true;
 		var who = string.IsNullOrWhiteSpace(_pinned.SenderName) ? "Message" : _pinned.SenderName;
-		PinnedTextLabel.Text = $"{who}: {_pinned.Text}";
+		PinnedTextLabel.Text = $"{who}: {_pinned.PreviewText}";
 		UnpinButton.IsVisible = _isAdmin;
 	}
 
@@ -476,6 +493,80 @@ public partial class ChatPage : ContentPage
 		replyStack.Children.Add(replyText);
 		replyQuote.Content = replyStack;
 
+		// Visibility is controlled by imageBorder. This Grid must stay visible;
+		// hiding it (TestFlight 81-83) reserved a blank square and never showed
+		// the photo, even when the JPEG was already cached on disk.
+		var imageHost = new Grid
+		{
+			HeightRequest = 180
+		};
+		var placeholder = new BoxView();
+		placeholder.SetPv(BoxView.ColorProperty, PitchVolt.Outline);
+		var photo = new Image
+		{
+			Aspect = Aspect.AspectFill,
+			HorizontalOptions = LayoutOptions.Fill,
+			VerticalOptions = LayoutOptions.Fill
+		};
+		var spinner = new ActivityIndicator
+		{
+			IsRunning = false,
+			IsVisible = false,
+			HorizontalOptions = LayoutOptions.Center,
+			VerticalOptions = LayoutOptions.Center
+		};
+		spinner.SetPv(ActivityIndicator.ColorProperty, PitchVolt.Primary);
+		var statusLabel = new Label
+		{
+			IsVisible = false,
+			FontSize = 12,
+			FontFamily = "Inter",
+			HorizontalOptions = LayoutOptions.Center,
+			VerticalOptions = LayoutOptions.End,
+			Margin = new Thickness(0, 0, 0, 8)
+		};
+		statusLabel.SetPv(Label.TextColorProperty, PitchVolt.Text);
+		var retryButton = new Button
+		{
+			Text = "Retry",
+			IsVisible = false,
+			FontSize = 13,
+			FontFamily = "InterSemiBold",
+			WidthRequest = 88,
+			HeightRequest = 36,
+			CornerRadius = 18,
+			Padding = 0,
+			HorizontalOptions = LayoutOptions.Center,
+			VerticalOptions = LayoutOptions.Center
+		};
+		retryButton.SetPv(VisualElement.BackgroundColorProperty, PitchVolt.Primary);
+		retryButton.SetPv(Button.TextColorProperty, PitchVolt.OnPrimary);
+		imageHost.Add(placeholder);
+		imageHost.Add(photo);
+		imageHost.Add(spinner);
+		imageHost.Add(statusLabel);
+		imageHost.Add(retryButton);
+		var imageBorder = new Border
+		{
+			StrokeThickness = 0,
+			Padding = 0,
+			IsVisible = false,
+			Margin = new Thickness(0, 0, 0, 4),
+			Content = imageHost
+		};
+		imageBorder.StrokeShape = new RoundRectangle { CornerRadius = 12 };
+
+		// If Bind ran before the iOS handler was attached, re-run the deferred
+		// thumb load once the Image has a platform view.
+		photo.HandlerChanged += (_, _) =>
+		{
+			if (photo.Handler is null)
+				return;
+			if (imageBorder.BindingContext is not ChatMessage attached || !attached.HasImage)
+				return;
+			_ = LoadChatThumbAsync(imageBorder, photo, spinner, attached.Id, attached.ThumbPath);
+		};
+
 		var textLabel = new Label { FontSize = 15, FontFamily = "Inter", LineBreakMode = LineBreakMode.WordWrap };
 
 		var timeLabel = new Label
@@ -504,6 +595,7 @@ public partial class ChatPage : ContentPage
 		var bubbleStack = new VerticalStackLayout { Spacing = 2 };
 		bubbleStack.Children.Add(nameLabel);
 		bubbleStack.Children.Add(replyQuote);
+		bubbleStack.Children.Add(imageBorder);
 		bubbleStack.Children.Add(textLabel);
 		bubbleStack.Children.Add(metaRow);
 
@@ -525,25 +617,12 @@ public partial class ChatPage : ContentPage
 		var column = new VerticalStackLayout { Spacing = 0, Children = { border, reactionsRow } };
 		root.Children.Add(column);
 
-		// Gestures: short press = actions, long press (~450ms) = reaction picker
-		var pointer = new PointerGestureRecognizer();
-		pointer.PointerPressed += (_, _) =>
-		{
-			_pointerDownUtc = DateTime.UtcNow;
-			_pointerMessage = border.BindingContext as ChatMessage;
-		};
-		pointer.PointerReleased += async (_, _) =>
-		{
-			var msg = _pointerMessage ?? border.BindingContext as ChatMessage;
-			_pointerMessage = null;
-			if (msg is null || msg.Id.StartsWith("local-", StringComparison.Ordinal)) return;
-			var held = (DateTime.UtcNow - _pointerDownUtc).TotalMilliseconds;
-			if (held >= 450)
-				await ShowReactionPickerAsync(msg);
-			else
-				await ShowMessageActionsAsync(msg);
-		};
-		border.GestureRecognizers.Add(pointer);
+		// Action menu: native long-press only (still ~500 ms hold, cancelled
+		// if the finger moves more than 10 pt or lifts early). A short tap or
+		// a CollectionView scroll must not open the menu. Attach to the bubble
+		// and the photo so a press on the image is also recognized.
+		ChatLongPressEffect.Attach(border, OnBubbleLongPressed);
+		ChatLongPressEffect.Attach(photo, OnBubbleLongPressed);
 
 		// CollectionView sets BindingContext after the template factory returns.
 		root.BindingContextChanged += (_, _) =>
@@ -551,11 +630,13 @@ public partial class ChatPage : ContentPage
 			if (root.BindingContext is not ChatMessage msg)
 				return;
 
-			ApplyMessageVisuals(msg, border, textLabel, replyQuote, replyName, replyText, pinBadge, reactionsRow, column);
+			ApplyMessageVisuals(msg, border, textLabel, replyQuote, replyName, replyText, pinBadge, reactionsRow, column,
+				imageBorder, photo, spinner, statusLabel, retryButton);
 		};
 
 		if (root.BindingContext is ChatMessage already)
-			ApplyMessageVisuals(already, border, textLabel, replyQuote, replyName, replyText, pinBadge, reactionsRow, column);
+			ApplyMessageVisuals(already, border, textLabel, replyQuote, replyName, replyText, pinBadge, reactionsRow, column,
+				imageBorder, photo, spinner, statusLabel, retryButton);
 
 		return root;
 	}
@@ -569,7 +650,12 @@ public partial class ChatPage : ContentPage
 		Label replyText,
 		Label pinBadge,
 		HorizontalStackLayout reactionsRow,
-		VerticalStackLayout column)
+		VerticalStackLayout column,
+		Border imageBorder,
+		Image photo,
+		ActivityIndicator spinner,
+		Label statusLabel,
+		Button retryButton)
 	{
 		// Mine = primary container; others = surface with outline.
 		border.SetPv(VisualElement.BackgroundColorProperty, msg.IsMine ? PitchVolt.PrimaryContainer : PitchVolt.Surface);
@@ -583,9 +669,12 @@ public partial class ChatPage : ContentPage
 		if (msg.IsDeleted)
 		{
 			textLabel.Text = "This message was deleted";
+			textLabel.IsVisible = true;
 			textLabel.FontAttributes = FontAttributes.Italic;
 			textLabel.SetPv(Label.TextColorProperty, PitchVolt.TextSecondary);
 			textLabel.FormattedText = null;
+			imageBorder.IsVisible = false;
+			photo.Source = null;
 			replyQuote.IsVisible = false;
 			reactionsRow.Children.Clear();
 			reactionsRow.IsVisible = false;
@@ -594,9 +683,21 @@ public partial class ChatPage : ContentPage
 
 		textLabel.FontAttributes = FontAttributes.None;
 		textLabel.SetPv(Label.TextColorProperty, PitchVolt.Text);
-		textLabel.FormattedText = BuildMentionFormatted(msg.Text);
-		if (textLabel.FormattedText is null)
-			textLabel.Text = msg.Text;
+		if (string.IsNullOrWhiteSpace(msg.Text))
+		{
+			textLabel.FormattedText = null;
+			textLabel.Text = "";
+			textLabel.IsVisible = false;
+		}
+		else
+		{
+			textLabel.IsVisible = true;
+			textLabel.FormattedText = BuildMentionFormatted(msg.Text);
+			if (textLabel.FormattedText is null)
+				textLabel.Text = msg.Text;
+		}
+
+		BindChatImage(msg, imageBorder, photo, spinner, statusLabel, retryButton);
 
 		if (msg.HasReply)
 		{
@@ -688,6 +789,57 @@ public partial class ChatPage : ContentPage
 			fs.Spans.Add(new Span { Text = text[last..], TextColor = PitchVolt.Text.Current, FontFamily = "Inter", FontSize = 15 });
 
 		return fs;
+	}
+
+	private void OnBubbleLongPressed(object? sender, EventArgs e)
+	{
+		var element = (sender as ChatLongPressEffect)?.Element
+			?? (sender as Element);
+		var msg = MessageFromElement(element);
+		if (msg is null || msg.IsDeleted || msg.UploadState is ChatUploadState.Sending or ChatUploadState.Failed)
+			return;
+
+		var now = DateTime.UtcNow.Ticks;
+		if (now - _lastMenuOpenTicks < TimeSpan.TicksPerMillisecond * 300)
+			return;
+		_lastMenuOpenTicks = now;
+
+		_suppressImageTap = true;
+		try
+		{
+			HapticFeedback.Default.Perform(HapticFeedbackType.LongPress);
+		}
+		catch
+		{
+			/* optional */
+		}
+		_ = OpenMessageActionsAsync(msg);
+	}
+
+	private async Task OpenMessageActionsAsync(ChatMessage msg)
+	{
+		try
+		{
+			await ShowMessageActionsAsync(msg);
+		}
+		finally
+		{
+			// Keep suppressing a photo tap that may fire when the finger lifts
+			// after the long-press is recognized.
+			await Task.Delay(300);
+			_suppressImageTap = false;
+		}
+	}
+
+	private static ChatMessage? MessageFromElement(Element? element)
+	{
+		while (element is not null)
+		{
+			if (element.BindingContext is ChatMessage msg)
+				return msg;
+			element = element.Parent;
+		}
+		return null;
 	}
 
 	private async Task ShowReactionPickerAsync(ChatMessage msg)
@@ -979,45 +1131,429 @@ public partial class ChatPage : ContentPage
 		}
 	}
 
+	private void BindChatImage(
+		ChatMessage msg,
+		Border imageBorder,
+		Image photo,
+		ActivityIndicator spinner,
+		Label statusLabel,
+		Button retryButton)
+	{
+		retryButton.Clicked -= OnImageRetryClicked;
+		if (!msg.HasImage)
+		{
+			imageBorder.IsVisible = false;
+			if (imageBorder.Content is VisualElement hostOff)
+				hostOff.IsVisible = false;
+			photo.Source = null;
+			spinner.IsVisible = false;
+			spinner.IsRunning = false;
+			statusLabel.IsVisible = false;
+			retryButton.IsVisible = false;
+			retryButton.BindingContext = null;
+			return;
+		}
+
+		imageBorder.BindingContext = msg;
+		imageBorder.IsVisible = true;
+		if (imageBorder.Content is VisualElement host)
+			host.IsVisible = true;
+		var height = 180.0;
+		if (msg.ImageWidth > 0 && msg.ImageHeight > 0)
+			height = Math.Clamp(220.0 * msg.ImageHeight / msg.ImageWidth, 80, 280);
+		imageBorder.HeightRequest = height;
+		imageBorder.WidthRequest = 220;
+
+		var sending = msg.UploadState == ChatUploadState.Sending;
+		var failed = msg.UploadState == ChatUploadState.Failed;
+		spinner.IsVisible = sending;
+		spinner.IsRunning = sending;
+		statusLabel.IsVisible = sending || failed;
+		statusLabel.Text = failed ? "Couldn't send photo" : (sending ? "Sending…" : "");
+		retryButton.IsVisible = failed;
+		retryButton.BindingContext = failed ? msg : null;
+		if (failed)
+			retryButton.Clicked += OnImageRetryClicked;
+
+		// Write the uploaded thumb JPEG into the download cache (keyed by
+		// thumbPath). Do not assign ImageSource here: a synchronous FromFile
+		// in BindingContextChanged stays blank in an iOS CollectionView, and
+		// skipping the async load meant the sender never fell back to a download
+		// (TestFlight 84). Use the same deferred path as the receiver.
+		string? previewFile = null;
+		try
+		{
+			previewFile = ChatPhotoUi.EnsureThumbCache(_cache, msg);
+		}
+		catch (Exception ex)
+		{
+			System.Diagnostics.Debug.WriteLine($"[Chat] Preview file: {ex.Message}");
+		}
+		var previewInfo = string.IsNullOrEmpty(previewFile)
+			? "none"
+			: $"valid={FirebaseStorageUrls.IsJpegFile(previewFile)} size={(File.Exists(previewFile) ? new FileInfo(previewFile).Length : 0)} path={previewFile}";
+		var hostVisible = imageBorder.Content is VisualElement hv && hv.IsVisible;
+		FirebaseStorageService.ChatPhotoTrace(
+			$"bind {msg.Id} hasImage={msg.HasImage} borderVis={imageBorder.IsVisible} hostVis={hostVisible} preview={previewInfo} thumb={msg.ThumbPath}");
+
+		photo.GestureRecognizers.Clear();
+		if (!sending && !failed)
+		{
+			var tap = new TapGestureRecognizer();
+			tap.Tapped += async (_, _) =>
+			{
+				if (_suppressImageTap)
+					return;
+				await OpenImageViewerAsync(msg);
+			};
+			photo.GestureRecognizers.Add(tap);
+		}
+
+		if (_cache is not null)
+		{
+			if (ChatPhotoUi.ShouldDownloadThumb(previewFile) || sending)
+			{
+				spinner.IsVisible = true;
+				spinner.IsRunning = true;
+			}
+			_ = LoadChatThumbAsync(imageBorder, photo, spinner, msg.Id, msg.ThumbPath);
+		}
+	}
+
+	private async Task LoadChatThumbAsync(
+		Border imageBorder, Image photo, ActivityIndicator spinner, string messageId, string? thumbPath)
+	{
+		if (_cache is null || string.IsNullOrWhiteSpace(thumbPath))
+			return;
+
+		string? local = null;
+		if (imageBorder.BindingContext is ChatMessage currentBind)
+			local = ChatPhotoUi.EnsureThumbCache(_cache, currentBind);
+
+		if (ChatPhotoUi.ShouldDownloadThumb(local))
+			local = await _cache.GetLocalPathAsync(thumbPath);
+
+		await MainThread.InvokeOnMainThreadAsync(async () =>
+		{
+			// Yield so a CollectionView cell's Image handler can attach first.
+			await Task.Yield();
+			if (imageBorder.BindingContext is ChatMessage current
+			    && current.Id == messageId
+			    && FirebaseStorageUrls.IsJpegFile(local))
+			{
+				photo.Source = null;
+				photo.Source = ImageSource.FromFile(local);
+				FirebaseStorageService.ChatPhotoTrace(
+					$"assigned thumb {messageId} exists={File.Exists(local)} size={(File.Exists(local) ? new FileInfo(local!).Length : 0)} path={local}");
+			}
+			else
+			{
+				FirebaseStorageService.ChatPhotoTrace(
+					$"skip assign {messageId} local={local} valid={FirebaseStorageUrls.IsJpegFile(local)}");
+			}
+			if (imageBorder.BindingContext is ChatMessage still
+			    && still.UploadState != ChatUploadState.Sending)
+			{
+				spinner.IsVisible = false;
+				spinner.IsRunning = false;
+			}
+		});
+	}
+
+	private async Task OpenImageViewerAsync(ChatMessage msg)
+	{
+		if (_cache is null || !msg.HasImage)
+			return;
+		_returningFromModal = true;
+		await Navigation.PushModalAsync(new ChatImageViewerPage(msg, _cache));
+	}
+
+	private async void OnImageRetryClicked(object? sender, EventArgs e)
+	{
+		if (sender is not Button btn || btn.BindingContext is not ChatMessage msg)
+			return;
+		try
+		{
+			await RetryImageSendAsync(msg);
+		}
+		catch (Exception ex)
+		{
+			System.Diagnostics.Debug.WriteLine($"[Chat] Retry image: {ex.Message}");
+			await DisplayAlert("Chat", ImageSendErrorMessage(ex), "OK");
+		}
+	}
+
+	private async void OnCameraClicked(object? sender, EventArgs e)
+	{
+		if (_chat is null || string.IsNullOrEmpty(_teamId) || _teamId.StartsWith("local_"))
+			return;
+
+		try
+		{
+			await MainThread.InvokeOnMainThreadAsync(TakeChatPhotoAsync);
+		}
+		catch (Exception ex)
+		{
+			System.Diagnostics.Debug.WriteLine($"[Chat] Camera: {ex.GetType().FullName}: {ex.Message}");
+			await DisplayAlert("Camera", ChatPhotoUi.CameraErrorMessage(ex), "OK");
+		}
+	}
+
+	private async Task TakeChatPhotoAsync()
+	{
+		if (!MediaPicker.Default.IsCaptureSupported)
+		{
+			await DisplayAlert("Camera", "This device cannot take a photo.", "OK");
+			return;
+		}
+		if (!await EnsureChatCameraPermissionAsync())
+			return;
+
+		var photo = await MediaPicker.Default.CapturePhotoAsync();
+		if (photo is null)
+			return;
+		await SendPickedPhotosAsync([photo]);
+	}
+
+
+	private async void OnGalleryClicked(object? sender, EventArgs e)
+	{
+		if (_chat is null || string.IsNullOrEmpty(_teamId) || _teamId.StartsWith("local_"))
+			return;
+
+		try
+		{
+			List<FileResult> files;
+			try
+			{
+				var many = await MediaPicker.Default.PickPhotosAsync();
+				files = many?.ToList() ?? [];
+			}
+			catch (NotImplementedException)
+			{
+				var one = await MediaPicker.Default.PickPhotoAsync();
+				files = one is null ? [] : [one];
+			}
+
+			if (files.Count == 0)
+				return;
+			await SendPickedPhotosAsync(files);
+		}
+		catch (Exception ex)
+		{
+			System.Diagnostics.Debug.WriteLine($"[Chat] Gallery: {ex.Message}");
+			await DisplayAlert("Photos", "Could not open the photo library.", "OK");
+		}
+	}
+
+	private async Task<bool> EnsureChatCameraPermissionAsync()
+	{
+		var status = await Permissions.CheckStatusAsync<Permissions.Camera>();
+		if (status != PermissionStatus.Granted)
+			status = await Permissions.RequestAsync<Permissions.Camera>();
+		if (status == PermissionStatus.Granted)
+			return true;
+		await DisplayAlert("Camera", "Camera access is needed to take a photo for chat.", "OK");
+		return false;
+	}
+
+	private async Task<string?> EnsureChatDisplayNameAsync()
+	{
+		if (_chat is null)
+			return null;
+		var displayName = UserDisplayName.Get();
+		if (!string.IsNullOrWhiteSpace(displayName))
+			return displayName;
+
+		var entered = await DisplayPromptAsync(
+			"Your name in Chat",
+			"Enter a display name so teammates know who sent this message:",
+			accept: "Send",
+			cancel: "Cancel",
+			placeholder: "e.g. Alex or Coach Sam",
+			maxLength: UserDisplayName.MaxLength,
+			keyboard: Keyboard.Text);
+
+		if (!UserDisplayName.TryValidate(entered, out displayName, out var error))
+		{
+			if (!string.IsNullOrWhiteSpace(entered))
+				await DisplayAlert("Display Name", error ?? "Please enter a valid name.", "OK");
+			return null;
+		}
+
+		UserDisplayName.Set(displayName);
+		await _chat.UpdateDisplayNameAsync(_teamId, displayName);
+		return displayName;
+	}
+
+	private ChatSendOptions? BuildReplyOptions(string displayName)
+	{
+		if (_replyTo is null)
+			return null;
+		return new ChatSendOptions
+		{
+			ReplyToMessageId = _replyTo.Id,
+			ReplyToText = _replyTo.IsDeleted ? "Deleted message" : Truncate(_replyTo.PreviewText, 120),
+			ReplyToSenderName = _replyTo.IsMine ? displayName : _replyTo.SenderName
+		};
+	}
+
+	private async Task SendPickedPhotosAsync(IReadOnlyList<FileResult> files)
+	{
+		if (_chat is null || _processor is null)
+		{
+			await DisplayAlert("Photos", "Photo sending is not available right now.", "OK");
+			return;
+		}
+
+		var displayName = await EnsureChatDisplayNameAsync();
+		if (string.IsNullOrWhiteSpace(displayName))
+			return;
+
+		var caption = MessageEntry.Text?.Trim();
+		if (string.IsNullOrWhiteSpace(caption))
+			caption = null;
+		MessageEntry.Text = string.Empty;
+
+		var options = BuildReplyOptions(displayName);
+		_replyTo = null;
+		ReplyBar.IsVisible = false;
+
+		var taken = files.Where(f => f is not null).Take(10).ToList();
+		for (var i = 0; i < taken.Count; i++)
+		{
+			try
+			{
+				await using var stream = await taken[i].OpenReadAsync();
+				var payload = await _processor.ProcessAsync(stream);
+				await EnqueueImageSendAsync(payload, i == 0 ? caption : null, displayName, options);
+			}
+			catch (Exception ex)
+			{
+				System.Diagnostics.Debug.WriteLine($"[Chat] Process photo: {ex.Message}");
+				await DisplayAlert("Photos", "Could not prepare that photo.", "OK");
+			}
+		}
+	}
+
+	private async Task EnqueueImageSendAsync(
+		ChatImagePayload payload, string? caption, string displayName, ChatSendOptions? options)
+	{
+		if (_chat is null)
+			return;
+
+		var messageId = ChatImageSizer.NewMessageId(_myUid);
+		var optimistic = new ChatMessage
+		{
+			Id = messageId,
+			Text = caption ?? "",
+			UserId = _myUid,
+			SenderName = "You",
+			Timestamp = DateTimeOffset.Now,
+			IsMine = true,
+			ReplyToMessageId = options?.ReplyToMessageId,
+			ReplyToText = options?.ReplyToText,
+			ReplyToSenderName = options?.ReplyToSenderName,
+			ImagePath = ChatImageSizer.FullObjectPath(_teamId, messageId),
+			ThumbPath = ChatImageSizer.ThumbObjectPath(_teamId, messageId),
+			ImageWidth = payload.Width,
+			ImageHeight = payload.Height,
+			UploadState = ChatUploadState.Sending,
+			LocalPreviewBytes = payload.ThumbJpeg,
+			PendingFullJpeg = payload.FullJpeg,
+			PendingThumbJpeg = payload.ThumbJpeg
+		};
+		try
+		{
+			if (_cache is not null && !string.IsNullOrWhiteSpace(optimistic.ThumbPath))
+				optimistic.LocalPreviewPath = _cache.Put(optimistic.ThumbPath, payload.ThumbJpeg);
+		}
+		catch (Exception ex)
+		{
+			System.Diagnostics.Debug.WriteLine($"[Chat] Cache preview: {ex.Message}");
+		}
+		_messages.Add(optimistic);
+		RebuildList();
+		ScrollMessagesToEnd(animate: true);
+
+		try
+		{
+			await CompleteImageSendAsync(optimistic, displayName, options);
+		}
+		catch (Exception ex)
+		{
+			optimistic.UploadState = ChatUploadState.Failed;
+			RebuildList();
+			System.Diagnostics.Debug.WriteLine($"[Chat] Enqueue image: {ex.GetType().FullName}: {ex.Message}");
+			await DisplayAlert("Chat", ImageSendErrorMessage(ex), "OK");
+		}
+	}
+
+	private async Task CompleteImageSendAsync(ChatMessage msg, string displayName, ChatSendOptions? options)
+	{
+		if (_chat is null || msg.PendingFullJpeg is null || msg.PendingThumbJpeg is null)
+			return;
+
+		msg.UploadState = ChatUploadState.Sending;
+		RebuildList();
+
+		try
+		{
+			var payload = new ChatImagePayload
+			{
+				FullJpeg = msg.PendingFullJpeg,
+				ThumbJpeg = msg.PendingThumbJpeg,
+				Width = msg.ImageWidth,
+				Height = msg.ImageHeight
+			};
+			await _chat.SendImageAsync(_teamId, msg.Id, payload, msg.Text, displayName, options);
+			msg.UploadState = ChatUploadState.None;
+			msg.PendingFullJpeg = null;
+			msg.PendingThumbJpeg = null;
+			RebuildList();
+			_ = RegisterFcmTokenAsync();
+		}
+		catch (Exception ex)
+		{
+			msg.UploadState = ChatUploadState.Failed;
+			RebuildList();
+			System.Diagnostics.Debug.WriteLine($"[Chat] Image send failed: {ex.GetType().FullName}: {ex.Message}");
+			await DisplayAlert("Chat", ImageSendErrorMessage(ex), "OK");
+		}
+	}
+
+	private async Task RetryImageSendAsync(ChatMessage msg)
+	{
+		var displayName = await EnsureChatDisplayNameAsync();
+		if (string.IsNullOrWhiteSpace(displayName))
+			return;
+		var options = new ChatSendOptions
+		{
+			ReplyToMessageId = msg.ReplyToMessageId,
+			ReplyToText = msg.ReplyToText,
+			ReplyToSenderName = msg.ReplyToSenderName
+		};
+		await CompleteImageSendAsync(msg, displayName, options);
+	}
+
+	private static string ImageSendErrorMessage(Exception ex)
+	{
+		if (ex.Message.Contains("not provisioned", StringComparison.OrdinalIgnoreCase))
+			return "Photos cannot be sent yet. Firebase Storage still needs to be turned on for this project.";
+		return "Could not send the photo. Check your connection and try again.";
+	}
+
 	private async void OnSendClicked(object? sender, EventArgs e)
 	{
 		var message = MessageEntry.Text?.Trim();
 		if (string.IsNullOrWhiteSpace(message) || _chat is null)
 			return;
 
-		var displayName = UserDisplayName.Get();
+		var displayName = await EnsureChatDisplayNameAsync();
 		if (string.IsNullOrWhiteSpace(displayName))
-		{
-			var entered = await DisplayPromptAsync(
-				"Your name in Chat",
-				"Enter a display name so teammates know who sent this message:",
-				accept: "Send",
-				cancel: "Cancel",
-				placeholder: "e.g. Alex or Coach Sam",
-				maxLength: UserDisplayName.MaxLength,
-				keyboard: Keyboard.Text);
+			return;
 
-			if (!UserDisplayName.TryValidate(entered, out displayName, out var error))
-			{
-				if (!string.IsNullOrWhiteSpace(entered))
-					await DisplayAlert("Display Name", error ?? "Please enter a valid name.", "OK");
-				return;
-			}
-
-			UserDisplayName.Set(displayName);
-			await _chat.UpdateDisplayNameAsync(_teamId, displayName);
-		}
-
-		ChatSendOptions? options = null;
-		if (_replyTo is not null)
-		{
-			options = new ChatSendOptions
-			{
-				ReplyToMessageId = _replyTo.Id,
-				ReplyToText = _replyTo.IsDeleted ? "Deleted message" : Truncate(_replyTo.Text, 120),
-				ReplyToSenderName = _replyTo.IsMine ? displayName : _replyTo.SenderName
-			};
-		}
+		var options = BuildReplyOptions(displayName);
 
 		var optimisticId = $"local-{Guid.NewGuid():N}";
 		var optimistic = new ChatMessage
@@ -1170,6 +1706,8 @@ public partial class ChatPage : ContentPage
 		InputBar.SetPv(VisualElement.BackgroundColorProperty, PitchVolt.Surface);
 		SendButton.SetPv(VisualElement.BackgroundColorProperty, PitchVolt.Primary);
 		SendButton.SetPv(Button.TextColorProperty, PitchVolt.OnPrimary);
+		CameraButton.SetPv(Button.TextColorProperty, PitchVolt.TextSecondary);
+		GalleryButton.SetPv(Button.TextColorProperty, PitchVolt.TextSecondary);
 		MessageEntry.SetPv(Entry.TextColorProperty, PitchVolt.Text);
 		MessageEntry.SetPv(Entry.PlaceholderColorProperty, PitchVolt.TextSecondary);
 		MessageEntry.BackgroundColor = Colors.Transparent;

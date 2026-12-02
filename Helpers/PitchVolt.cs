@@ -36,6 +36,8 @@ public static class PitchVolt
     public const string IconClose = "\ue5cd";
     public const string IconPin = "\uf10d";
     public const string IconSend = "\ue163";
+    public const string IconCamera = "\ue412";
+    public const string IconPhotoLibrary = "\ue413";
 
     /// <summary>Binds a colour property to a light/dark pair so it follows theme changes.</summary>
     public static void SetPv(this BindableObject target, BindableProperty property, Pair pair)

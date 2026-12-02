@@ -88,10 +88,25 @@
         <!-- High-contrast input so iOS caret/text are always visible and tappable -->
         <Grid x:Name="InputBar"
               Grid.Row="3"
-              ColumnDefinitions="*, Auto"
+              ColumnDefinitions="Auto, Auto, *, Auto"
               Padding="16,8"
+              ColumnSpacing="4"
               BackgroundColor="{AppThemeBinding Light={StaticResource PvSurfaceLight}, Dark={StaticResource PvSurfaceDark}}">
-            <Border Grid.Column="0"
+            <Button x:Name="CameraButton"
+                    Grid.Column="0"
+                    Style="{StaticResource PvIconButton}"
+                    Text="{StaticResource PvIconCamera}"
+                    SemanticProperties.Description="Take a photo"
+                    Clicked="OnCameraClicked"
+                    VerticalOptions="Center" />
+            <Button x:Name="GalleryButton"
+                    Grid.Column="1"
+                    Style="{StaticResource PvIconButton}"
+                    Text="{StaticResource PvIconPhotoLibrary}"
+                    SemanticProperties.Description="Choose photos"
+                    Clicked="OnGalleryClicked"
+                    VerticalOptions="Center" />
+            <Border Grid.Column="2"
                     StrokeThickness="1"
                     Stroke="{AppThemeBinding Light={StaticResource PvOutlineLight}, Dark={StaticResource PvOutlineDark}}"
                     BackgroundColor="{AppThemeBinding Light={StaticResource PvBackgroundLight}, Dark={StaticResource PvBackgroundDark}}"
@@ -118,7 +133,7 @@
                        Completed="OnSendClicked" />
             </Border>
             <Button x:Name="SendButton"
-                    Grid.Column="1"
+                    Grid.Column="3"
                     Text="{StaticResource PvIconSend}"
                     FontFamily="MaterialSymbols"
                     FontSize="22"

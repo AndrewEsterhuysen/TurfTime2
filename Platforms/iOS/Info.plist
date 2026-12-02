@@ -23,7 +23,11 @@
 		<true/>
 	</dict>
 	<key>NSCameraUsageDescription</key>
-	<string>Turf Time needs camera access to scan team QR codes for import.</string>
+	<string>Turf Time needs camera access to take photos for team chat and to scan team QR codes.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Turf Time needs photo library access so you can choose photos for team chat.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Turf Time may save a photo you take for team chat to your library.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
 	<string>Turf Time needs your location to automatically set match coordinates</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
