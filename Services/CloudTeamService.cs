@@ -12,7 +12,7 @@ namespace TurfTime2.Services;
 public sealed class CloudTeamService : ICloudTeamService
 {
     private const string FirebaseProjectId = "turf-timer";
-    private static readonly HttpClient RestHttp = new();
+    private static readonly HttpClient RestHttp = new() { Timeout = Helpers.ClubPlayersTile.RestTimeout };
 
     private readonly IFirebaseAuthService _auth;
     private readonly IFirebaseFirestore _db;
@@ -2755,6 +2755,29 @@ public sealed class CloudTeamService : ICloudTeamService
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"[CloudTeam] GetMyClubRole: {ex.Message}");
+            return null;
+        }
+    }
+
+    public async Task<CloudTeamLookup?> GetTeamLookupAsync(string teamId)
+    {
+        if (string.IsNullOrWhiteSpace(teamId)) return null;
+        try
+        {
+            var meta = await GetTeamMetadataViaRestAsync(teamId).ConfigureAwait(false);
+            if (meta is null) return null;
+            return new CloudTeamLookup
+            {
+                TeamId = teamId,
+                TeamName = meta.TeamName ?? "",
+                ClubId = meta.ClubId ?? "",
+                ClubName = meta.ClubName ?? "",
+                Kind = meta.Kind ?? ""
+            };
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[CloudTeam] GetTeamLookup: {ex.Message}");
             return null;
         }
     }

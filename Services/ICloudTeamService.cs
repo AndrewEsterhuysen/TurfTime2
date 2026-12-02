@@ -161,6 +161,13 @@ public interface ICloudTeamService
 
     /// <summary>True when signed-in user is club Owner (<c>metadata.createdBy</c>).</summary>
     Task<bool> IsClubOwnerAsync(string clubId);
+
+    /// <summary>
+    /// Team metadata (name, club id/name, kind) from <c>teams/{teamId}/metadata/info</c>,
+    /// or null if the document is missing or unreachable. Used to backfill
+    /// <c>{teamId}_club_id</c> on the device.
+    /// </summary>
+    Task<CloudTeamLookup?> GetTeamLookupAsync(string teamId);
 }
 
 public sealed class CloudMembership

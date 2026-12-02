@@ -18,7 +18,7 @@ public sealed class ClubPlayerService : IClubPlayerService
 {
     private const string FirebaseProjectId = "turf-timer";
     private const int PageSize = 300;
-    private static readonly HttpClient RestHttp = new();
+    private static readonly HttpClient RestHttp = new() { Timeout = ClubPlayersTile.RestTimeout };
 
     private readonly IFirebaseAuthService _auth;
     private readonly ICloudTeamService _teams;
@@ -74,7 +74,11 @@ public sealed class ClubPlayerService : IClubPlayerService
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"[ClubPlayers] Access: {ex.Message}");
-            return new ClubPlayerAccess { Reachable = false };
+            return new ClubPlayerAccess
+            {
+                Reachable = false,
+                Error = ClubPlayersTile.MessageForUnreachable(ex, cancellationToken)
+            };
         }
     }
 
@@ -173,7 +177,11 @@ public sealed class ClubPlayerService : IClubPlayerService
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"[ClubPlayers] List: {ex.Message}");
-            return new ClubPlayerListResult { Reachable = false, Error = "Could not reach the server. Check your connection." };
+            return new ClubPlayerListResult
+            {
+                Reachable = false,
+                Error = ClubPlayersTile.MessageForUnreachable(ex, cancellationToken)
+            };
         }
     }
 
