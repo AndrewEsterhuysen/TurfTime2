@@ -13,7 +13,7 @@ namespace TurfTime2.Platforms.iOS;
 /// CollectionView scroll fails the recognizer instead of opening the menu.
 /// CancelsTouchesInView is false so a failed press does not block scrolling.
 /// </summary>
-public sealed class ChatLongPressPlatformEffect : PlatformEffect<UIView, UIView>
+public sealed class ChatLongPressPlatformEffect : PlatformEffect
 {
     UILongPressGestureRecognizer? _recognizer;
 
