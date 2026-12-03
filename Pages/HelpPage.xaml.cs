@@ -1,6 +1,6 @@
 namespace TurfTime2;
 
-public partial class HelpPage : ContentPage
+public partial class HelpPage : ContentPage, Helpers.ICollapseOnTabNavigation
 {
     public HelpPage()
     {
@@ -15,7 +15,37 @@ public partial class HelpPage : ContentPage
         if (Application.Current is not null)
             Application.Current.RequestedThemeChanged += (_, _) =>
                 MainThread.BeginInvokeOnMainThread(() =>
-                    helpWebView.Source = new HtmlWebViewSource { Html = GetHelpHtml() });
+                {
+                    helpWebView.Source = new HtmlWebViewSource { Html = GetHelpHtml() };
+                    DetailsPage.ApplyPageTeamTitle(this, "Help", null);
+                });
+    }
+
+    protected override void OnAppearing()
+    {
+        base.OnAppearing();
+        // Same nav-bar title treatment as the other pages (standard text colour, not the
+        // Shell default accent). Help is not team-specific, so no team name is appended.
+        DetailsPage.ApplyPageTeamTitle(this, "Help", null);
+        // Reaching Help by any route (tab bar, deep link, back) starts with every topic closed.
+        CollapseExpandersOnTabNavigation();
+    }
+
+    /// <summary>Closes every open topic and returns to the top of the page.</summary>
+    public void CollapseExpandersOnTabNavigation()
+    {
+        MainThread.BeginInvokeOnMainThread(async () =>
+        {
+            try
+            {
+                await helpWebView.EvaluateJavaScriptAsync(Helpers.HelpHtml.CollapseAllScript);
+            }
+            catch (Exception ex)
+            {
+                // Page not loaded yet: the HTML is generated with every topic closed anyway.
+                System.Diagnostics.Debug.WriteLine($"[Help] collapse: {ex.Message}");
+            }
+        });
     }
 
     private string GetBuildDateTime()

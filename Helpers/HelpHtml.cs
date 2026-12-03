@@ -39,10 +39,11 @@ public static class HelpHtml
           .Append(ContactEmail).Append("</a></p><p class='small'>Include device type, the build box above, and steps to reproduce.</p></div>\n");
 
         Group(sb, "Start here");
-        Topic(sb, "quickstart", HelpIcons.Tips, "Quick start", "New here? Five steps from install to kick-off", QuickStart, open: true);
+        Topic(sb, "quickstart", HelpIcons.Tips, "Quick start", "New here? Five steps from install to kick-off", QuickStart);
 
         Group(sb, "Playing a game");
         Topic(sb, "fieldview", HelpIcons.FieldView, "Field View", "Default Game screen — pitch, Bench, Goalie, Absent, live subs", FieldView);
+        Topic(sb, "tokens", HelpIcons.FieldView, "Player tokens: before &amp; during a game", "Colours, tap, double-tap and drag; choosing who rotates; forcing a rotation", Tokens);
         Topic(sb, "rotations", HelpIcons.Rotations, "Rotations", "Time Based, Sequential, Position Based, Manual — and the Rotate button", Rotations);
         Topic(sb, "rotationview", HelpIcons.RotationView, "Rotation View", "Large glanceable board — who is on / off, scores on the sides", RotationView);
         Topic(sb, "teamview", HelpIcons.TeamView, "Team View (optional)", "Legacy roster list — off by default; enable in Options", TeamView);
@@ -77,6 +78,7 @@ public static class HelpHtml
     private static readonly (string Id, string Label)[] QuickLinks =
     {
         ("quickstart", "Quick start"),
+        ("tokens", "Player tokens"),
         ("teams", "Join a team"),
         ("roles", "Roles"),
         ("clubteam", "Club admin vs team admin"),
@@ -203,7 +205,15 @@ public static class HelpHtml
         table.grid th { color: var(--text2); font-weight: 600; font-size: 12px; }
         table.grid td.yes { color: var(--primary); font-weight: 600; }
         table.grid td.no { color: var(--text2); }
+        .dot, .ring { display: inline-block; width: 14px; height: 14px; border-radius: 50%; vertical-align: -2px; margin-right: 4px; box-sizing: border-box; }
+        .ring { background: transparent; border: 3px solid #999; }
+        .legend { list-style: none; padding-left: 0; }
+        .legend li { margin-bottom: 6px; }
         """;
+
+    /// <summary>JavaScript that minimises every topic and scrolls to the top (run when Help is navigated to).</summary>
+    public const string CollapseAllScript =
+        "document.querySelectorAll('details').forEach(function(d){d.open=false;});window.scrollTo(0,0);";
 
     private const string Script = """
         function openTopic(id) {
@@ -234,10 +244,91 @@ public static class HelpHtml
             <li><strong>Bench</strong> (right): new players start here. Drag or tap onto pitch, Goalie, or Absent. Stays visible during the match.</li>
             <li><strong>Goalie</strong> (over the goal): assign the keeper. A <strong>+</strong> appears on valid drop targets while dragging.</li>
             <li><strong>Absent</strong> (behind goalie): unavailable players. Move-only; stays visible after Start for late arrivals.</li>
-            <li><strong>Setup:</strong> tap a token to arm it, then tap a destination. Double-tap to rename — prefer <em>first + surname</em> (e.g. Andrew Esterhuysen). On a <strong>club team</strong> double-tap opens <strong>Change player</strong> instead, to pick from the club's player list (see Club players &amp; stats).</li>
-            <li><strong>Live:</strong> Field→Bench = sub out; Bench→Field seeds/queues next-up (depends on Rotation Basis); Bench→Absent = injury; Absent→Bench = late arrival. Live Field→Absent is blocked.</li>
+            <li><strong>Setup:</strong> tap a token to select it, then tap a destination — or touch and hold, then drag. Double-tap a token to rename it (prefer <em>first + surname</em>, e.g. Andrew Esterhuysen). On a <strong>club team</strong> double-tap opens <strong>Change player</strong> instead, to pick from the club's player list.</li>
+            <li><strong>Live:</strong> Field→Bench = sub out; Absent→Bench = late arrival; Bench→Absent = injury; Live Field→Absent is blocked. Selecting the same Bench player twice queues them for the next rotation (depends on Rotation Basis).</li>
+            <li>Full colour legend and every tap, double-tap and drag: see <strong>Player tokens</strong> below.</li>
             <li>Tokens show a short label + discreet <strong>MM:SS</strong> (Field / Goalie / Bench). Full names become initials like <strong>A.E</strong>; single words use the first three letters; defaults stay <strong>#01</strong>. Outlines mark next-up / pairs.</li>
             <li>Optional yellow tip: hide under <strong>Settings → Options → Information text</strong>.</li>
+        </ul>
+        """;
+
+    private const string Tokens = """
+        <p>Every player is a round token on <strong>Field View</strong>. Only the team admin running the match can move tokens; members and Watch Only devices just watch.</p>
+
+        <h3>What a token shows</h3>
+        <ul class='legend'>
+            <li><span class='badge badge-field'>Green</span> on the pitch (cells 1–16).</li>
+            <li><span class='badge badge-goalie'>Orange</span> the goalie.</li>
+            <li><span class='badge badge-bench'>Blue</span> on the Bench.</li>
+            <li><span class='badge badge-inactive'>Grey</span> Absent: not playing, so no timer is shown.</li>
+        </ul>
+        <p>Each token shows a short name and <strong>MM:SS</strong> time played (the clock counts for Field and Goalie while the match runs, not for Bench).</p>
+        <h3>Outlines</h3>
+        <ul class='legend'>
+            <li>Thin faint white ring — nothing special.</li>
+            <li><span class='ring' style='border-color:#FFEB3B'></span><strong>Thick yellow ring</strong> — selected: tap where it should go next.</li>
+            <li><strong>Thick coloured ring</strong> — next to rotate. A player coming off and the bench player replacing them share one colour (a pair). Pairs use these colours in order:
+                <span class='ring' style='border-color:#FF6B6B'></span>coral,
+                <span class='ring' style='border-color:#4ECDC4'></span>teal,
+                <span class='ring' style='border-color:#FFE66D'></span>yellow,
+                <span class='ring' style='border-color:#95E1A3'></span>mint,
+                <span class='ring' style='border-color:#A78BFA'></span>violet,
+                <span class='ring' style='border-color:#F9A8D4'></span>pink,
+                <span class='ring' style='border-color:#38BDF8'></span>sky,
+                <span class='ring' style='border-color:#FBBF24'></span>amber.</li>
+        </ul>
+        <p class='hint'>Rings also show before kick-off — they are the app's current guess for the first rotation, so they change as you move players.</p>
+
+        <h3>Gestures</h3>
+        <ul>
+            <li><strong>Tap</strong> — selects a token (yellow ring). Tap the same token again to deselect. With a token selected, tap a destination: an empty pitch cell, another token, or the Bench, Goalie or Absent strip.</li>
+            <li><strong>Touch and hold, then drag</strong> — same result as select-then-tap. Drop on a pitch cell, a token, or a strip.</li>
+            <li><strong>Double-tap</strong> — before kick-off (and after the game is finished) renames the player, or opens <strong>Change player</strong> on a club team (below). During the match it does nothing except clear any selection.</li>
+        </ul>
+
+        <h3>Before the game</h3>
+        <ul>
+            <li>New players start on the <strong>Bench</strong>. Select a player, then tap a pitch cell, the Goalie strip or the Absent strip; or drag them there.</li>
+            <li>Tapping onto another token <strong>swaps</strong> the two (places and roles). Onto an Absent token it just moves the player to Absent.</li>
+            <li><strong>Goalie:</strong> there is one. If someone is already in goal, tapping the Goalie strip swaps the two; dragging onto the Goalie strip sends the old keeper to the Bench.</li>
+            <li><strong>Change player</strong> (club teams): double-tap a token to pick a player from the club's list — see below.</li>
+            <li>Tap <span class='key'>Start</span> once at least one player is on the pitch or in goal.</li>
+        </ul>
+
+        <h3>During the game</h3>
+        <ul>
+            <li><strong>Substitute now:</strong> select a Field or Goalie player, then tap a <em>Bench token</em> — they swap, and the bench player takes the cell (or the goal). Dragging the player onto that Bench token does the same.</li>
+            <li><strong>Off with nobody on:</strong> select a Field or Goalie player, then tap the empty part of the Bench strip. The cell is left empty.</li>
+            <li><strong>Add a bench player:</strong> select a Bench player, then tap an <em>empty</em> pitch cell.</li>
+            <li><strong>Move on the pitch:</strong> select a Field player, then tap an <em>empty</em> cell. Tapping one Field player after another does not swap them during the match; to swap, drag a player onto an occupied pitch cell (two Field players exchange cells; a Bench player dropped on a Field player takes their cell and sends them to the Bench).</li>
+            <li><strong>Injury:</strong> select a Bench player, then tap or drop on Absent. <strong>Late arrival:</strong> select an Absent player, then tap or drop on the Bench. A Field or Goalie player cannot go straight to Absent, and an Absent player cannot go straight onto a pitch cell — go via the Bench.</li>
+            <li>A tap that is not a valid move either selects the new token or just clears the selection.</li>
+        </ul>
+
+        <h3>Choosing who rotates</h3>
+        <ul>
+            <li>With Time Based, Sequential or Position Based the app picks the pairs and rings them. The <span class='key'>Rotate N</span> button shows how many pairs will swap.</li>
+            <li><strong>More or fewer players:</strong> hold <span class='key'>Rotate</span> for about a second (or hold the Next Rotation panel on Rotation View). Choose <strong>1 … the number of players on the Bench</strong>, or <strong>Reset Clk</strong> to restart the countdown without anyone moving. The pairs are re-picked.</li>
+            <li><strong>Pick a particular bench player:</strong> select that Bench player, then tap them again. They are added to the next rotation and the app pairs them with the next field player; the count goes up by one. Select and tap them again later to take the pair out. You cannot pick the field player this way — substitute directly instead (above), or use Manual.</li>
+            <li><strong>Manual</strong> (Settings → Options → Rotation Basis): nothing is chosen for you — only the pairs you set swap. Select a <strong>Bench</strong> player, then tap the <strong>Field</strong> player they replace — a coloured pair appears. Repeat for each pair (up to the number of players on the Bench). To remove a pair, select its Bench player and tap them again. Rotate swaps only your pairs, then clears them.</li>
+            <li>The goalie is never part of a rotation — to change keeper, substitute (select the goalie, then tap a Bench token).</li>
+        </ul>
+
+        <h3>Rotate at any time</h3>
+        <ul>
+            <li>Tap <span class='key'>Rotate</span> (bottom centre), or tap the Next Rotation panel on Rotation View. It swaps the current pairs straight away and restarts the countdown — you don't have to wait for it.</li>
+            <li>When the countdown reaches zero the phone vibrates and flashes. It does <strong>not</strong> rotate by itself: you tap Rotate (or hold it and choose <strong>Reset Clk</strong> to skip).</li>
+        </ul>
+
+        <h3>Change player: pick from the club list</h3>
+        <ul>
+            <li><strong>Where:</strong> double-tap any token on Field View — before kick-off, or after the game is finished. Not available during the match.</li>
+            <li><strong>Club teams only.</strong> On a nickname or local team the double-tap just renames the player.</li>
+            <li><strong>Who:</strong> you must be running the game (team admin, not Watch Only). The club list is only offered to the club owner, club admins and the team's admin (the coach); anyone else sees <em>Only club admins and coaches can assign club players</em>. A club admin who is not on the team as team admin cannot double-tap tokens at all.</li>
+            <li>If the team's age group and season are not set yet, you are asked for them first.</li>
+            <li>The list can be searched. It shows players old enough for the team (players can play up an age group, never down); archived players are not shown.</li>
+            <li>Tap a player to put them in that slot. The token takes their name and the player is assigned to this team. If they are already in another slot on this team you are asked to <strong>Move</strong> them; if they are on three or more teams you get a warning (you can still go ahead).</li>
+            <li><strong>Clear</strong> (shown when the slot already has a club player) removes the assignment and the slot goes back to <em>#NN Player</em>. This replaces who the token is — it does not move anyone on the pitch.</li>
         </ul>
         """;
 
@@ -432,7 +523,7 @@ public static class HelpHtml
         <ul>
             <li><strong>Add player</strong> — name, optional preferred name and date of birth. Search narrows the list as you type; <em>Show archived</em> brings back archived players.</li>
             <li>Tap a player: club owners and club admins can <strong>Edit</strong>, view <strong>Stats</strong>, <strong>Archive / Restore</strong> or <strong>Delete</strong>. Team admins can browse the list and open Stats.</li>
-            <li><strong>Assign to a team</strong> — set the team's age group and season first. Then in Game setup, double-tap a player and choose from the club list (<strong>Change player</strong>). Players can play <em>up</em> an age group, never <em>down</em> (age is counted on 1 January). You get a warning when a player is on three or more teams.</li>
+            <li><strong>Assign to a team</strong> — set the team's age group and season first. Then in Game setup, double-tap a player on Field View and choose from the club list (<strong>Change player</strong> — details under <em>Player tokens</em>). Players can play <em>up</em> an age group, never <em>down</em> (age is counted on 1 January). You get a warning when a player is on three or more teams.</li>
             <li><strong>Stats</strong> — matches, field time, goals, assists and player-of-the-match wins, filtered by season. Stats start with games played after this feature arrived; older matches are not added.</li>
         </ul>
         """;

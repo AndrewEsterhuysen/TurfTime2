@@ -5,8 +5,11 @@ using TurfTime2.ViewModels;
 
 namespace TurfTime2;
 
-public partial class GamePage : ContentPage
+public partial class GamePage : ContentPage, Helpers.ICollapseOnTabNavigation
 {
+    /// <summary>Tab-bar selection: the optional Team View's Absent / Inactive group opens collapsed.</summary>
+    public void CollapseExpandersOnTabNavigation() => _vm?.CollapseInactiveGroup();
+
     private const string DemoTeamId = "local_demo_team";
     /// <summary>How often to re-check cloud role while Game is open (Promote to Admin without leaving tab).</summary>
     private static readonly TimeSpan RolePollInterval = TimeSpan.FromSeconds(8);

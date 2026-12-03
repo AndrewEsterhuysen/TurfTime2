@@ -361,6 +361,14 @@ public sealed class GameViewModel : INotifyPropertyChanged, IDisposable
         set => Set(ref _showInactivePlayers, value);
     }
 
+    /// <summary>Collapses the Absent / Inactive group (used when the Game tab is selected from the tab bar).</summary>
+    public void CollapseInactiveGroup()
+    {
+        if (!_inactiveHeader.IsExpanded) return;
+        _inactiveHeader.IsExpanded = false;
+        RefreshDisplayItems();
+    }
+
     /// <summary>Toggles the inactive group between expanded and collapsed.</summary>
     public void ToggleInactiveExpanded()
     {
