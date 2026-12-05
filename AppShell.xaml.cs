@@ -154,6 +154,10 @@ namespace TurfTime2
                 e.Source == ShellNavigationSource.ShellSectionChanged ||
                 e.Source == ShellNavigationSource.ShellContentChanged;
 
+            // Every bottom-menu switch: pages with expandable sections open fully collapsed.
+            if (switchedTabs && Shell.Current?.CurrentPage is ICollapseOnTabNavigation collapsible)
+                collapsible.CollapseExpandersOnTabNavigation();
+
             // Always land on root when switching back to a hub tab that has subpages.
             if (switchedTabs)
             {
