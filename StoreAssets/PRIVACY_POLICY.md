@@ -9,7 +9,7 @@ This policy explains what information the app collects, why, who can see it, whe
 > **In short**
 >
 > - Turf Time has **no ads**, **no analytics or tracking**, and we **never sell** your information.
-> - You don't create an account with an email or password. The app signs you in **anonymously** in the background.
+> - Turf Time has **no user accounts or registration** — no password and no login. The app automatically creates an **anonymous device ID**. You may type a display name for chat, and if you create a team or club you may optionally type an email for recovery reminders. Those details are not verified.
 > - **Local teams** stay on your phone. **Online (shared) teams and clubs** store their data in the cloud (Google Firebase) so the people on the team can share it.
 > - Coaches and club administrators can enter **junior players' names and dates of birth**. Only club owners, club admins and coaches can see the club player list.
 > - You can leave or delete a team in the app, and you can email us at any time to ask for your information to be corrected or deleted.
@@ -29,9 +29,11 @@ We follow the Australian Privacy Principles in the *Privacy Act 1988* (Cth) as a
 
 ## 3. Information we collect
 
+Turf Time has **no user accounts or registration**. There is no password and no login. When you use the app, an anonymous device ID is created automatically so the app can recognise this device, apply your role and let you rejoin teams you have joined. You may type a display name for chat, and if you create a team or club you may optionally type an email address so we can send admin recovery reminders. These details are entered by you and are not verified — they could be a false name or a false email. They can still be personal information, so we list them below.
+
 ### 3.1 Stored only on your device
 
-- Your **display name** (what you type in the app; shown in chat and on team member lists).
+- Your **display name** (what you type in the app; shown in chat and on team member lists). It is not verified and is not a login.
 - Local teams: player names and positions, match timers and rotation settings, game logs, events and reports.
 - Preferences and settings (for example view mode, timer settings, reminder settings, which teams you have joined, and the team and club identifiers the app needs to reconnect you).
 - Match reminders you schedule. These are scheduled on your phone and are not sent to our servers.
@@ -41,10 +43,10 @@ We follow the Australian Privacy Principles in the *Privacy Act 1988* (Cth) as a
 
 | Information | Who adds it | Why |
 |---|---|---|
-| **Anonymous app ID.** The app signs in with Firebase anonymous authentication and receives a random ID. We do not collect your email, phone number, password, or a Google or Apple account for sign-in. | The app | To recognise your device, apply your role and permissions, and let you rejoin your teams. |
-| **Display name** stored on your team or club membership | You | To show who you are in chat, member lists and votes. |
+| **Anonymous device ID.** There is no user account, registration, password or login. The app automatically creates a random anonymous device ID (using Firebase anonymous authentication). We do not collect a password, and we do not use a Google or Apple login. | The app | To recognise your device, apply your role and permissions, and let you rejoin your teams. |
+| **Display name.** You may type a name, which is stored on your team or club membership and shown in chat, member lists and votes. It is entered by you, is not verified, and may not be a real name. It is not a login and does not create an account. | You | Only to show who you are in chat, member lists and votes. |
 | **Team and club details:** team and club names, age group, your role (owner, club admin, team admin, member, coach), invite codes, and hashed (scrambled) recovery codes | You and admins | To run the team or club, let people join, and let owners recover access. |
-| **Email address (optional).** You may enter an email address when you create a team or club. | You | Only to send you a reminder email if you ask for one (it never contains your recovery code). It is visible to the team's admins in the team's private settings. It is not used for marketing. |
+| **Email address (optional).** If you create a team or club, you may type an email address. It is entered by you and is not verified — it could be a false address. It is not a login, does not create an account, and is not used for marketing. | You | Only to send you an admin recovery reminder if you ask for one (the email never contains your recovery code). It is visible to the team's admins in the team's private settings. |
 | **Roster and game data:** player names, who played where and for how long, rotations, scores, goals, assists, player-of-the-match results, opponent names, match logs and reports | Team admins (and the app while a match runs) | To run matches and produce reports for the team. |
 | **Match details:** next match date and time, arrival time, venue name, address or map coordinates and map link that an admin types in, kit and duties | Team admins | So the team knows where to be and what to bring. |
 | **Team chat:** messages, replies, reactions, pinned messages, your display name, and the time sent | Team members | Team communication. |
@@ -74,7 +76,7 @@ The app does **not** read your device location, contacts, microphone or advertis
 
 If you choose **Settings → Connect AI assistant**, you can let an AI assistant that you use (such as ChatGPT, Claude, Grok or Copilot) read your online teams' information (teams, next match, kit, duties, roster, lineup and chat) and, if you choose "read and write", post chat messages as you and, if you are a team admin, update kit, duties, the next match and the roster or lineup. It cannot see Local teams, and it cannot do more than you can do in the app.
 
-To make this work our connector service (run by us in Sydney on Google Cloud) stores a short-lived one-time link code, the assistant's registered name, and a connection record containing your anonymous ID and the permission you chose. Codes and tokens are stored scrambled (hashed) and expire automatically (link codes after 10 minutes; a connection expires if it is unused for 30 days). Our server keeps operational logs of requests for security and troubleshooting. You can disconnect an assistant at any time in **Settings → Connect AI assistant**.
+To make this work our connector service (run by us in Sydney on Google Cloud) stores a short-lived one-time link code, the assistant's name, and a connection record containing your anonymous ID and the permission you chose. Codes and tokens are stored scrambled (hashed) and expire automatically (link codes after 10 minutes; a connection expires if it is unused for 30 days). Our server keeps operational logs of requests for security and troubleshooting. You can disconnect an assistant at any time in **Settings → Connect AI assistant**.
 
 What the assistant does with the information it reads is governed by that assistant provider's own privacy policy, not ours. Only connect an assistant you trust.
 
@@ -114,7 +116,7 @@ The developer (Andrew Esterhuysen) can technically access the database as the ad
 
 We do not sell your information and we do not share it for advertising. We use these service providers to run the app, and they process information on our behalf:
 
-- **Google (Firebase and Google Cloud)** – anonymous sign-in, the cloud database, photo storage, cloud functions that send notifications and tidy up old teams, push messaging, and the AI-connector service.
+- **Google (Firebase and Google Cloud)** – creating anonymous device IDs, the cloud database, photo storage, cloud functions that send notifications and tidy up old teams, push messaging, and the AI-connector service.
 - **Apple Push Notification service and Google Firebase Cloud Messaging** – to deliver chat notifications to your device.
 - **An email delivery service connected to our Firebase project** – only to send the optional recovery reminder email described above.
 - **The AI assistant you connect** – only if you set it up (section 3.4).
@@ -134,7 +136,7 @@ Local team data stays on your device.
 - **Club player list**: until a club owner or club admin deletes the player, or you ask us to delete it. Archiving a player hides them from the active list but keeps their record and statistics. Names that appear in old match reports stay in those reports until the team is deleted.
 - **Chat messages**: "Delete for everyone" hides a message from the team. The hidden record may remain stored (not shown to anyone) until the team is deleted, or until you ask us to remove it.
 - **Chat photos**: photo files are not yet removed automatically when a message or team is deleted. Email us and we will delete them.
-- **Anonymous sign-in record**: kept while the app is installed and you use it. On request we will delete it.
+- **Anonymous device ID**: kept while the app is installed and you use it. On request we will delete it.
 - **AI connector records**: link codes expire after 10 minutes, and connections after 30 days unused or when you disconnect.
 - **Push tokens**: kept on your membership until you leave the team or the team is deleted.
 - **Backups and logs**: our cloud provider may keep short-term technical logs and backups, which are overwritten on their normal schedule.
@@ -154,12 +156,12 @@ Local team data stays on your device.
 **By emailing us** you can ask us to delete or correct anything else, for example:
 - a club or club player's record (including a date of birth);
 - your photos in chat;
-- your anonymous sign-in record and any remaining data linked to it;
+- your anonymous device ID and any remaining data linked to it;
 - the email address you gave when creating a team or club.
 
 ## 11. Access, correction and complaints
 
-You can ask for a copy of the personal information we hold about you, ask us to correct it, or ask us to delete it. Email **andrew.esterhuysen00@gmail.com**. Because the app has no email or password sign-in, we may ask you for details that help us find your records (such as the team or club name, your display name and roughly when you used the app), and we may ask the team's or club's admin to confirm a request. We aim to reply within 30 days.
+You can ask for a copy of the personal information we hold about you, ask us to correct it, or ask us to delete it. Email **andrew.esterhuysen00@gmail.com**. Because the app has no user accounts, passwords or login, we may ask you for details that help us find your records (such as the team or club name, your display name and roughly when you used the app), and we may ask the team's or club's admin to confirm a request. We aim to reply within 30 days.
 
 If you are not satisfied with our response, you can complain to us first. You can also contact the Office of the Australian Information Commissioner (OAIC) at www.oaic.gov.au.
 
