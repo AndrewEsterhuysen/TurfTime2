@@ -67,8 +67,21 @@ public static class ChatMessageParser
             ImagePath = imagePath,
             ThumbPath = thumbPath,
             ImageWidth = ReadRestInt(fields, "imageWidth"),
-            ImageHeight = ReadRestInt(fields, "imageHeight")
+            ImageHeight = ReadRestInt(fields, "imageHeight"),
+            SentVia = NullIfEmpty(ReadRestString(fields, "sentVia"))
         };
+    }
+
+    /// <summary>The AI connection marks its posts with sentVia = "mcp:&lt;assistant name&gt;".</summary>
+    public static bool IsViaAi(string? sentVia)
+        => !string.IsNullOrWhiteSpace(sentVia) && sentVia.StartsWith("mcp:", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Name line for a chat bubble: "You" / sender (or "Teammate"), plus " · via AI" for AI posts.</summary>
+    public static string DisplaySenderName(bool isMine, string? senderName, string? sentVia)
+    {
+        var name = isMine ? "You" : (string.IsNullOrWhiteSpace(senderName) ? "Teammate" : senderName!);
+        const string tag = " · via AI";
+        return IsViaAi(sentVia) && !name.EndsWith(tag, StringComparison.Ordinal) ? name + tag : name;
     }
 
     /// <summary>Build a REST document JSON object (the "fields" map) for a create.</summary>

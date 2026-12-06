@@ -114,7 +114,7 @@ test("emulator+real rules: create_club and create_team (nickname and under the c
   assert.equal("adminCodeHash" in nmeta, false);
   assert.equal("inviteCode" in nmeta, false);
   const nsec = await get(`teams/${nick.teamId}/secrets/info`);
-  assert.equal(nsec.adminCodeHash.stringValue, hashAdminCode(nick.ownerRecoveryCode));
+  assert.equal(nsec.adminCodeHash.stringValue, hashAdminCode(nick.ownerRecoveryCode!));
   assert.equal(nsec.inviteCode.stringValue, nick.inviteCode);
   assert.equal("clubId" in nmeta, false);
   const nmem = await get(`teams/${nick.teamId}/members/admin`);

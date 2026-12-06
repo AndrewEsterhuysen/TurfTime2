@@ -372,10 +372,7 @@ public partial class ChatPage : ContentPage
 				_messages.Clear();
 				foreach (var m in msgs)
 				{
-					var display = m.IsMine
-						? "You"
-						: (string.IsNullOrWhiteSpace(m.SenderName) ? "Teammate" : m.SenderName);
-					m.SenderName = display;
+					m.SenderName = ChatMessageParser.DisplaySenderName(m.IsMine, m.SenderName, m.SentVia);
 					_messages.Add(m);
 				}
 
@@ -530,7 +527,7 @@ public partial class ChatPage : ContentPage
 		var nameLabel = new Label { FontSize = 11, FontFamily = "InterSemiBold" };
 		nameLabel.SetPv(Label.TextColorProperty, PitchVolt.TextSecondary);
 		nameLabel.SetBinding(Label.TextProperty, nameof(ChatMessage.SenderName));
-		nameLabel.SetBinding(Label.IsVisibleProperty, new Binding(nameof(ChatMessage.IsMine), converter: new InvertBoolConverter()));
+		nameLabel.SetBinding(Label.IsVisibleProperty, nameof(ChatMessage.ShowSenderName));
 
 		var replyQuote = new Border
 		{

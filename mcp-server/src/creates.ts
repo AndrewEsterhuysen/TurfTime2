@@ -30,11 +30,17 @@ import { FirestoreError, ts } from "./firestore.js";
 import { DailyCap } from "./ratelimit.js";
 import { listTeams } from "./tools.js";
 import { WriteContext, WriteRefused, gateWrite, clean, conflictWrap } from "./writes.js";
+import { withActivity } from "./activity.js";
 
 const DEFAULT_CREATE_CAP = 20;
+const DEFAULT_CLUB_TEAM_CAP = 60;
+// Clubs and standalone (nickname) teams: 20 a day. Teams created under a club the caller Owns or
+// Admins: 60 a day (a club's own admins building their season from a spreadsheet). Separate counters.
 let createCap = new DailyCap(Number(process.env.CREATE_DAILY_CAP ?? DEFAULT_CREATE_CAP));
-export function setCreateCap(c: DailyCap) { createCap = c; }
-const capHint = () => `You've already created ${createCap.limit} clubs or teams today through this connection. Try again tomorrow.`;
+let clubTeamCap = new DailyCap(Number(process.env.CLUB_TEAM_DAILY_CAP ?? DEFAULT_CLUB_TEAM_CAP));
+export function setCreateCap(c: DailyCap, clubTeams?: DailyCap) { createCap = c; if (clubTeams) clubTeamCap = clubTeams; }
+const capHint = () => `You've already created ${createCap.limit} clubs or standalone teams today through this connection. Try again tomorrow.`;
+const clubCapHint = () => `You've already created ${clubTeamCap.limit} club teams today through this connection. Try again tomorrow.`;
 
 const ID_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789";
 const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // same as the app: no 0,O,1,I
@@ -75,12 +81,12 @@ function compactInvite(code: string): string {
   return [...code].filter(ch => /[A-Za-z0-9]/.test(ch)).join("");
 }
 
-function gateCreate(ctx: WriteContext) {
+function gateCreate(ctx: WriteContext, clubTeam = false) {
   gateWrite(ctx);
-  if (createCap.atLimit(ctx.uid)) throw new WriteRefused(capHint());
+  if (clubTeam ? clubTeamCap.atLimit(ctx.uid) : createCap.atLimit(ctx.uid)) throw new WriteRefused(clubTeam ? clubCapHint() : capHint());
 }
-function recordCreate(ctx: WriteContext) {
-  createCap.take(ctx.uid);
+function recordCreate(ctx: WriteContext, clubTeam = false) {
+  (clubTeam ? clubTeamCap : createCap).take(ctx.uid);
 }
 
 function normName(raw: unknown, label: string): string {
@@ -159,7 +165,7 @@ export async function createClub(ctx: WriteContext, a: { clubName: string; displ
       ownerRecoveryCodeHash: hashAdminCode(ownerRecoveryCode),
     });
     await writeNew(ctx, `clubs/${clubId}/members/${ctx.uid}`, {
-      role: "owner", displayName, addedAt: now,
+      role: "owner", displayName, addedAt: now, uid: ctx.uid, // uid lets list_clubs find the club (members collection-group query)
     });
   } catch (e) {
     if (e instanceof WriteRefused) throw e;
@@ -168,11 +174,11 @@ export async function createClub(ctx: WriteContext, a: { clubName: string; displ
     throw e;
   }
   recordCreate(ctx);
-  return {
+  return withActivity({
     clubId, clubName, role: "owner", isOwner: true,
     ownerRecoveryCode,
     note: `${SAVE_CLUB} ${SPREADSHEET}`,
-  };
+  }, { clubId, summary: [`created club "${clubName}" (${clubId})`] });
 }
 
 async function requireClubOwnerOrAdmin(ctx: WriteContext, clubId: string) {
@@ -243,7 +249,8 @@ export function seededRoster(names: string[], now = ts()) {
 }
 
 export async function createTeam(ctx: WriteContext, a: CreateTeamArgs) {
-  gateCreate(ctx);
+  const wantsClub = typeof a.clubId === "string" && a.clubId.trim() !== "";
+  gateCreate(ctx, wantsClub);
   const teamName = normName(a.name, "team name");
   const creatorEmail = normEmail(a.creatorEmail);
   const displayName = await resolveDisplayName(ctx, a.displayName);
@@ -260,7 +267,10 @@ export async function createTeam(ctx: WriteContext, a: CreateTeamArgs) {
 
   const teamId = await freshId(ctx, "team", ...(kind === "clubbed" ? [teamName, clubName] : [teamName]));
   const inviteCode = await freshInvite(ctx);
-  const ownerRecoveryCode = generateAdminCode();
+  // Club teams get NO team owner recovery code through the AI (Andrew, 6 Dec 2026): the club Owner can
+  // always take a club team back (remove its team admin, then club full control), so the code would only
+  // be a bearer credential sitting in a third-party chat. Standalone teams still get one (no club above them).
+  const ownerRecoveryCode = kind === "clubbed" ? null : generateAdminCode();
   const now = ts();
   const compact = compactInvite(inviteCode);
 
@@ -282,9 +292,9 @@ export async function createTeam(ctx: WriteContext, a: CreateTeamArgs) {
   try {
     // Same order as CreateTeamCoreAsync: metadata, secrets, members, roster, then invite index (non-fatal).
     await writeNew(ctx, `teams/${teamId}/metadata/info`, meta);
-    await writeNew(ctx, `teams/${teamId}/secrets/info`, {
-      inviteCode, adminCodeHash: hashAdminCode(ownerRecoveryCode), creatorEmail,
-    });
+    await writeNew(ctx, `teams/${teamId}/secrets/info`, ownerRecoveryCode
+      ? { inviteCode, adminCodeHash: hashAdminCode(ownerRecoveryCode), creatorEmail }
+      : { inviteCode, creatorEmail });
     await writeNew(ctx, `teams/${teamId}/secrets/invite`, { inviteCode });
     await writeNew(ctx, `teams/${teamId}/members/${ctx.uid}`, { role: "admin", displayName, uid: ctx.uid });
     await writeNew(ctx, `teams/${teamId}/roster/data`, roster);
@@ -301,14 +311,17 @@ export async function createTeam(ctx: WriteContext, a: CreateTeamArgs) {
       throw new WriteRefused("Permission denied by TurfTimer rules while creating the team.");
     throw e;
   }
-  recordCreate(ctx);
+  recordCreate(ctx, kind === "clubbed");
 
   const named = a.players?.length ? (roster as ReturnType<typeof seededRoster>).players.filter(p => !/^#\d{2} Player$/.test(p.name)).map(p => ({ slotId: p.slotId, name: p.name, status: "bench" as const })) : undefined;
-  return {
-    teamId, teamName, kind, role: "admin", isOwner: true,
+  const clubNote = "Club team: no Team Owner Recovery Code is issued through the AI. The club Owner can always take the team back in the app (Club > remove its team admin), and the club's Owner and Club Admins keep full control while it has no other team admin. Members join with the invite code.";
+  return withActivity({
+    teamId, teamName, kind, role: "admin", isOwner: kind !== "clubbed",
     ...(kind === "clubbed" ? { clubId, clubName } : {}),
-    inviteCode, ownerRecoveryCode,
+    inviteCode,
+    ...(ownerRecoveryCode ? { ownerRecoveryCode } : {}),
     ...(named ? { players: named, unusedSlots: 16 - named.length } : { players: [], noteRoster: "Roster is empty, as when the app creates a team. Pass players to create_team, or call update_roster (it will initialise the 16 default bench slots) — you do not need to open the Game screen first." }),
-    note: `${SAVE_TEAM} ${SPREADSHEET}`,
-  };
+    note: kind === "clubbed" ? `${clubNote} ${SPREADSHEET}` : `${SAVE_TEAM} ${SPREADSHEET}`,
+  }, { teamId, clubId: clubId || undefined, access: kind === "clubbed" ? "club owner/admin creating a club team" : "creator",
+       summary: [`created ${kind === "clubbed" ? "club" : "standalone"} team "${teamName}" (${teamId})${a.players?.length ? ` with ${a.players.length} players` : ""}`] });
 }
