@@ -11,12 +11,22 @@ namespace TurfTime2.WinUI;
 /// <summary>
 /// Windows only. While the app is running (even minimised) this polls the newest chat message of each online team
 /// (1 read per team per tick) and raises a native toast for new messages from other people. Clicking the toast brings
-/// the app to the front and opens that team's chat. A per-team "last seen" marker is stored in Preferences so a restart
+/// the app to the front and opens that team's chat.
+///
+/// Read cost: the Windows client has no push and no real listeners (every "listener" is a REST poll), so this loop is
+/// the only thing that could keep reading Firestore with nobody using the app. It therefore backs off: 20 s while the
+/// window is active, 60 s while it is in the background, and it pauses completely once the window has been inactive for
+/// <see cref="PauseAfterInactive"/> (resuming the moment the window is activated again). A Windows app left open
+/// overnight reads nothing. A per-team "last seen" marker is stored in Preferences so a restart
 /// never toasts old messages. It never touches the chat page's own query/listener.
 /// </summary>
 internal static class WindowsChatNotifier
 {
     private static readonly TimeSpan PollEvery = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan PollEveryInBackground = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan PauseAfterInactive = TimeSpan.FromMinutes(30);
+    private static readonly TimeSpan TickEvery = TimeSpan.FromSeconds(5);
+    private static long _inactiveSinceTicks; // 0 while the window is active
     private const string SeenPrefix = "winchat_seen_";
     private const string ToastGroup = "chat";
 
@@ -34,8 +44,12 @@ internal static class WindowsChatNotifier
         if (_started) return;
         _started = true;
         _window = window;
-        window.Activated += (_, _) => _focused = true;
-        window.Deactivated += (_, _) => _focused = false;
+        window.Activated += (_, _) => { _focused = true; Interlocked.Exchange(ref _inactiveSinceTicks, 0); };
+        window.Deactivated += (_, _) =>
+        {
+            _focused = false;
+            Interlocked.Exchange(ref _inactiveSinceTicks, DateTime.UtcNow.Ticks);
+        };
 
         try
         {
@@ -64,13 +78,38 @@ internal static class WindowsChatNotifier
         try { ToastNotificationManagerCompat.History.Remove(team, ToastGroup); } catch { /* ignore */ }
     }
 
+    /// <summary>How long to wait before the next poll; null means "paused, poll nothing".</summary>
+    internal static TimeSpan? NextPollInterval(bool windowActive, TimeSpan inactiveFor)
+    {
+        if (windowActive) return PollEvery;
+        if (inactiveFor >= PauseAfterInactive) return null;
+        return PollEveryInBackground;
+    }
+
     private static async Task PollLoopAsync()
     {
         await Task.Delay(TimeSpan.FromSeconds(5));
-        using var timer = new PeriodicTimer(PollEvery);
+        var lastPoll = DateTime.MinValue;
+        var wasPaused = false;
+        using var timer = new PeriodicTimer(TickEvery);
         do
         {
-            try { await PollOnceAsync(); }
+            try
+            {
+                var since = Interlocked.Read(ref _inactiveSinceTicks);
+                var inactiveFor = since == 0 ? TimeSpan.Zero : DateTime.UtcNow - new DateTime(since, DateTimeKind.Utc);
+                var every = NextPollInterval(since == 0, inactiveFor);
+                if (every is null)
+                {
+                    if (!wasPaused) Log("paused: window inactive, no Firestore reads until it is activated again");
+                    wasPaused = true;
+                    continue;
+                }
+                if (wasPaused) { Log("resumed"); wasPaused = false; lastPoll = DateTime.MinValue; }
+                if (DateTime.UtcNow - lastPoll < every.Value) continue;
+                lastPoll = DateTime.UtcNow;
+                await PollOnceAsync();
+            }
             catch (Exception ex) { Log("poll: " + ex.Message); }
         }
         while (await timer.WaitForNextTickAsync());
