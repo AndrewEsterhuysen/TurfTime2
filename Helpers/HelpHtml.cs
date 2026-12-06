@@ -12,6 +12,7 @@ namespace TurfTime2.Helpers;
 public static class HelpHtml
 {
     public const string ContactEmail = "andrew.esterhuysen00@gmail.com";
+    public const string PrivacyPolicyUrl = "https://andrewesterhuysen.github.io/TurfTime2/privacy";
 
     public static string Build(bool dark, string buildLine)
     {
@@ -70,6 +71,7 @@ public static class HelpHtml
         Topic(sb, "ai", HelpIcons.Ai, "Connect an AI assistant", "Use ChatGPT, Claude, Grok Bot / Cursor or Copilot with your shared teams", Ai);
         Topic(sb, "crash", HelpIcons.Mail, "If the app closes unexpectedly", "Sending the developer the error details", Crash);
         Topic(sb, "tips", HelpIcons.Tips, "Tips", "Controller device, reinstalls, recovery codes", Tips);
+        sb.Append("<p class='privacy'><a href='").Append(PrivacyPolicyUrl).Append("'>Privacy Policy</a></p>\n");
 
         sb.Append("\n</body>\n</html>");
         return sb.ToString();
@@ -209,6 +211,8 @@ public static class HelpHtml
         .ring { background: transparent; border: 3px solid #999; }
         .legend { list-style: none; padding-left: 0; }
         .legend li { margin-bottom: 6px; }
+        .privacy { text-align: center; margin: 16px 4px 0; font-size: 13px; }
+        .privacy a { color: var(--primary); font-weight: 600; text-decoration: none; }
         """;
 
     /// <summary>JavaScript that minimises every topic and scrolls to the top (run when Help is navigated to).</summary>

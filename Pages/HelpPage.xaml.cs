@@ -6,6 +6,7 @@ public partial class HelpPage : ContentPage, Helpers.ICollapseOnTabNavigation
     {
         InitializeComponent();
 
+        helpWebView.Navigating += OnHelpNavigating;
         helpWebView.Source = new HtmlWebViewSource
         {
             Html = GetHelpHtml()
@@ -74,4 +75,26 @@ public partial class HelpPage : ContentPage, Helpers.ICollapseOnTabNavigation
 
     private string GetHelpHtml()
         => Helpers.HelpHtml.Build(Application.Current?.RequestedTheme == AppTheme.Dark, GetBuildDateTime());
+
+    /// <summary>
+    /// Opens mailto and http(s) links (the Privacy Policy) in the system browser / mail app
+    /// so the Help WebView is not replaced by that page.
+    /// </summary>
+    private static async void OnHelpNavigating(object? sender, WebNavigatingEventArgs e)
+    {
+        if (!Uri.TryCreate(e.Url, UriKind.Absolute, out var uri))
+            return;
+        if (uri.Scheme is not ("http" or "https" or "mailto"))
+            return;
+
+        e.Cancel = true;
+        try
+        {
+            await Launcher.OpenAsync(uri);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[Help] open link: {ex.Message}");
+        }
+    }
 }
