@@ -94,7 +94,9 @@ Check(Regex.Matches(tokensBody, "2:coral|coral,").Count >= 1 && tokensBody.Conta
 
 // ── Purple text: the Shell default nav title was purple; Help now uses the shared title helper ──
 var helpCs = File.ReadAllText(Path.Combine(repo, "Pages/HelpPage.xaml.cs"));
+Check(light.Contains(HelpHtml.PrivacyPolicyUrl) && light.Contains(">Privacy Policy</a>"), "Help has a Privacy Policy link to the hosted policy");
 Check(helpCs.Contains("DetailsPage.ApplyPageTeamTitle(this, \"Help\", null)"), "Help page uses the standard page-title helper");
+Check(helpCs.Contains("Navigating") && helpCs.Contains("Launcher.OpenAsync") && helpCs.Contains("e.Cancel = true"), "Help opens Privacy Policy (and mailto) in the system browser");
 Check(helpCs.Contains("HelpHtml.CollapseAllScript") && helpCs.Contains("OnAppearing"), "Help collapses all topics whenever it appears");
 var shellCs = File.ReadAllText(Path.Combine(repo, "AppShell.xaml.cs"));
 Check(shellCs.Contains("ICollapseOnTabNavigation") && shellCs.Contains("switchedTabs"), "AppShell collapses expanders on tab switches");
