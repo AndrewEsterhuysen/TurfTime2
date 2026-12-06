@@ -10,6 +10,7 @@ import { Store } from "./oauth/store.js";
 import { TokenSigner, SCOPE_READ, SCOPE_WRITE, SCOPE_ALL, hasScope } from "./oauth/tokens.js";
 import { registerWriteTools } from "./writes.js";
 import { IdTokenSource } from "./idtoken.js";
+import { ActivitySink, storeActivitySink } from "./activity.js";
 
 export interface AppOptions {
   projectId: string;
@@ -27,6 +28,8 @@ export interface AppOptions {
   allowFirebaseIdTokens?: boolean;
   /** Tests only: raw Firebase ID tokens also get write access. */
   allowFirebaseIdTokenWrites?: boolean;
+  /** Where AI write activity is recorded (default: the store's mcp_audit collection). */
+  activity?: ActivitySink;
 }
 
 export function createApp(o: AppOptions) {
@@ -35,6 +38,7 @@ export function createApp(o: AppOptions) {
   app.use(express.json({ limit: "64kb" }));
   const limiter = o.limiter ?? new RateLimiter(Number(process.env.RATE_CAPACITY ?? 60), Number(process.env.RATE_PER_SEC ?? 1));
   const ipLimiter = o.ipLimiter ?? new RateLimiter(120, 2);
+  const activity = o.activity ?? storeActivitySink(o.store);
   const grantSeen = new Map<string, { at: number; clientName: string }>(); // grantId -> checkedAt (30s cache so revocation applies within 30s)
 
   // Cloud Run's front end reserves /healthz, so /health is the public check; /healthz kept for local use.
@@ -77,8 +81,8 @@ export function createApp(o: AppOptions) {
     if (!who) return void res.status(401).set("WWW-Authenticate", challenge(', error="invalid_token"')).json({ error: "invalid_token" });
     if (!limiter.take(who.uid)) return void res.status(429).set("Retry-After", "5").json({ error: "rate_limited" });
 
-    const server = new McpServer({ name: "turftimer", version: "0.3.0" });
-    const ctx = { uid: who.uid, fs: new FirestoreUserClient(who.idToken, o.projectId, o.fetchImpl), canWrite: who.canWrite, clientName: who.clientName };
+    const server = new McpServer({ name: "turftimer", version: "0.4.0" });
+    const ctx = { uid: who.uid, fs: new FirestoreUserClient(who.idToken, o.projectId, o.fetchImpl), canWrite: who.canWrite, clientName: who.clientName, activity };
     registerTools(server, ctx);
     registerWriteTools(server, ctx);
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });

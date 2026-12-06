@@ -8,13 +8,15 @@ import { z } from "zod";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { FirestoreUserClient, FirestoreError, FsDoc } from "./firestore.js";
 import { audit } from "./audit.js";
+import { AccessDenied, requireRead, requireChat, resolveAccess, clubRoleOf, ClubRoleInfo } from "./permissions.js";
+import { ActivitySink, activityOf } from "./activity.js";
 
-export interface ToolContext { uid: string; fs: FirestoreUserClient; }
+export { AccessDenied };
+export interface ToolContext { uid: string; fs: FirestoreUserClient; clientName?: string; activity?: ActivitySink; }
 
 const teamId = z.string().min(1).max(128).regex(/^[^/]+$/, "teamId must not contain '/'");
 const isoSince = z.string().datetime({ offset: true }).describe("ISO-8601 timestamp, e.g. 2026-11-01T00:00:00Z");
 
-export class AccessDenied extends Error {}
 /** A refusal whose message is safe and useful to show the assistant (validation, guards, scope). */
 export class ToolRefused extends Error {}
 
@@ -30,6 +32,7 @@ const pick = (d: Record<string, unknown>, keys: string[]) =>
   Object.fromEntries(keys.filter(k => k in d).map(k => [k, d[k]]));
 
 export async function listTeams(ctx: ToolContext) {
+  const clubs = new Map<string, ClubRoleInfo>();
   // Same collection-group query the app's Select Team uses; rules allow it when uid == auth.uid.
   const rows = await ctx.fs.runQuery("", {
     from: [{ collectionId: "members", allDescendants: true }],
@@ -42,11 +45,14 @@ export async function listTeams(ctx: ToolContext) {
     if (parts[0] !== "teams" || parts.length !== 4) continue; // skip clubs/*/members
     const t = parts[1];
     const meta = await ctx.fs.getDoc(`teams/${t}/metadata/info`).catch(() => null);
+    const clubId = String(meta?.data.clubId ?? "").trim();
+    const club = clubId ? await clubRoleOf(ctx, clubId, clubs).catch(() => null) : null;
     teams.push({
       teamId: t,
       role: r.data.role ?? "member",
       displayName: r.data.displayName ?? null,
-      ...pick(meta?.data ?? {}, ["teamName", "clubId", "clubName", "kind", "lastActivityUtc"]),
+      ...pick(meta?.data ?? {}, ["teamName", "clubId", "clubName", "kind", "ageGroup", "season", "lastActivityUtc"]),
+      ...(clubId ? { clubRole: club?.role ?? null } : {}),
     });
   }
   return { teams };
@@ -67,7 +73,7 @@ function shapeMessage(d: FsDoc) {
 }
 
 export async function getMessagesSince(ctx: ToolContext, t: string, since: string, limit = 50) {
-  await requireMember(ctx, t);
+  await requireChat(ctx, t);
   const rows = await ctx.fs.runQuery(`teams/${t}`, {
     from: [{ collectionId: "messages" }],
     where: { fieldFilter: { field: { fieldPath: "timestamp" }, op: "GREATER_THAN", value: { timestampValue: new Date(since).toISOString() } } },
@@ -78,9 +84,9 @@ export async function getMessagesSince(ctx: ToolContext, t: string, since: strin
 }
 
 async function getDetailsDoc(ctx: ToolContext, t: string, doc: "kit" | "duties" | "location") {
-  await requireMember(ctx, t);
+  const a = await requireRead(ctx, t);
   const d = await ctx.fs.getDoc(`teams/${t}/details/${doc}`);
-  return { teamId: t, exists: !!d, [doc]: d?.data ?? null };
+  return { teamId: t, access: a.access, exists: !!d, [doc]: d?.data ?? null };
 }
 
 export const getKit = (ctx: ToolContext, t: string) => getDetailsDoc(ctx, t, "kit");
@@ -93,6 +99,7 @@ export async function getFixtures(ctx: ToolContext, t: string) {
   const hasMatch = !!loc && !!(loc.matchDate || loc.matchTime || loc.locationName);
   return {
     teamId: t,
+    access: (r as any).access,
     note: "TurfTimer stores only the next scheduled match (teams/{teamId}/details/location); there is no fixtures list yet.",
     fixtures: hasMatch ? [pick(loc!, ["matchDate", "matchTime", "arriveTime", "locationName", "latitude", "longitude", "mapsLink", "lastModifiedUtc", "updatedByDisplayName"])] : [],
   };
@@ -101,20 +108,21 @@ export async function getFixtures(ctx: ToolContext, t: string) {
 const newer = (ts: unknown, since: string) => typeof ts === "string" && Date.parse(ts) > Date.parse(since);
 
 export async function getChangesSince(ctx: ToolContext, t: string, since: string) {
-  await requireMember(ctx, t);
+  const a = await requireRead(ctx, t);
   const [meta, loc, kit, duties, msgs] = await Promise.all([
     ctx.fs.getDoc(`teams/${t}/metadata/info`).catch(() => null),
     ctx.fs.getDoc(`teams/${t}/details/location`),
     ctx.fs.getDoc(`teams/${t}/details/kit`),
     ctx.fs.getDoc(`teams/${t}/details/duties`),
-    getMessagesSince(ctx, t, since, 100),
+    a.canUseChat ? getMessagesSince(ctx, t, since, 100) : Promise.resolve(null),
   ]);
   const changes: { area: string; changedAt: unknown; by?: unknown }[] = [];
   for (const [area, d] of [["fixtures", loc], ["kit", kit], ["duties", duties]] as const)
     if (d && newer(d.data.lastModifiedUtc, since)) changes.push({ area, changedAt: d.data.lastModifiedUtc, by: d.data.updatedByDisplayName ?? d.data.updatedByUid });
   if (meta && newer(meta.data.lastActivityUtc, since)) changes.push({ area: "team", changedAt: meta.data.lastActivityUtc });
+  if (!msgs) return { teamId: t, since, access: a.access, changes, newMessages: null, chatNote: "Team chat is only visible to team members." };
   return {
-    teamId: t, since,
+    teamId: t, since, access: a.access,
     changes,
     newMessages: msgs.messages.length,
     newMessagesTruncated: msgs.messages.length >= 100,
@@ -144,24 +152,24 @@ function shapePlayer(p: any): RosterPlayer {
 }
 
 async function loadRoster(ctx: ToolContext, t: string) {
-  await requireMember(ctx, t);
+  const a = await requireRead(ctx, t);
   const d = await ctx.fs.getDoc(`teams/${t}/roster/data`);
   const players = Array.isArray(d?.data.players) ? (d!.data.players as any[]).map(shapePlayer) : [];
-  return { d, players };
+  return { d, players, access: a.access };
 }
 
 const NO_ROSTER_NOTE = "No roster saved in the cloud for this team. Only Online (shared) teams sync their roster/game; Local teams stay on the phone.";
 
 export async function getRoster(ctx: ToolContext, t: string, includeUnnamed = false) {
-  const { d, players } = await loadRoster(ctx, t);
+  const { d, players, access } = await loadRoster(ctx, t);
   const list = players.filter(p => includeUnnamed || !isUnusedSlot(p)).map(({ name, status }) => ({ name, status }));
-  return { teamId: t, exists: !!d, ...(d ? {} : { note: NO_ROSTER_NOTE }), lastModifiedUtc: d?.data.lastModifiedUtc ?? null, players: list,
+  return { teamId: t, access, exists: !!d, ...(d ? {} : { note: NO_ROSTER_NOTE }), lastModifiedUtc: d?.data.lastModifiedUtc ?? null, players: list,
     unusedSlots: includeUnnamed ? 0 : players.filter(isUnusedSlot).length,
     unusedSlotsNote: "Inactive slots still named '#NN Player' (the app default) are unused and hidden unless includeUnnamed is true. Active players are always listed, even with a default name." };
 }
 
 export async function getLineup(ctx: ToolContext, t: string) {
-  const { d, players } = await loadRoster(ctx, t);
+  const { d, players, access } = await loadRoster(ctx, t);
   if (!d) return { teamId: t, exists: false, note: NO_ROSTER_NOTE, onField: [], bench: [], inactive: [] };
   const g = d.data;
   const byCell = (a: RosterPlayer, b: RosterPlayer) => (a.cell ?? 99) - (b.cell ?? 99);
@@ -169,6 +177,7 @@ export async function getLineup(ctx: ToolContext, t: string) {
   const phaseRaw = String(g.currentHalf ?? "setup").toLowerCase();
   return {
     teamId: t,
+    access,
     exists: true,
     game: {
       phase: PHASES[phaseRaw] ?? phaseRaw,
@@ -188,21 +197,117 @@ export async function getLineup(ctx: ToolContext, t: string) {
   };
 }
 
+
+// ---- Clubs (club Owner / Club Admin view, same as the app's Club screen) ------------------------
+const clubIdSchema = z.string().min(1).max(128).regex(/^[^/]+$/, "clubId must not contain '/'");
+
+/** Clubs I belong to, found like the app's ListMyAdminClubsAsync: my teams' clubs + my club memberships. */
+export async function listClubs(ctx: ToolContext) {
+  const ids = new Set<string>();
+  const rows = await ctx.fs.runQuery("", {
+    from: [{ collectionId: "members", allDescendants: true }],
+    where: { fieldFilter: { field: { fieldPath: "uid" }, op: "EQUAL", value: { stringValue: ctx.uid } } },
+    limit: 200,
+  });
+  for (const r of rows) {
+    const parts = r.path.split("/");
+    if (parts.length !== 4) continue;
+    if (parts[0] === "clubs") ids.add(parts[1]);
+    else if (parts[0] === "teams") {
+      const meta = await ctx.fs.getDoc(`teams/${parts[1]}/metadata/info`).catch(() => null);
+      const c = String(meta?.data.clubId ?? "").trim();
+      if (c) ids.add(c);
+    }
+  }
+  const cache = new Map<string, ClubRoleInfo>();
+  const clubs = [];
+  for (const id of ids) {
+    const c = await clubRoleOf(ctx, id, cache).catch(() => null);
+    if (!c || !c.exists || !c.role) continue;
+    clubs.push({ clubId: id, clubName: c.clubName, role: c.role, isOwner: c.isOwner, canManageTeams: c.isAdmin });
+  }
+  clubs.sort((a, b) => a.clubName.localeCompare(b.clubName));
+  return { clubs, note: "role owner/admin = can list and manage the club's teams (list_club_teams). member = joined through one of its teams." };
+}
+
+/** Every team in a club, for its Owner and Club Admins (same query as the app's ListClubTeamsAsync). */
+export async function listClubTeams(ctx: ToolContext, clubId: string) {
+  const cache = new Map<string, ClubRoleInfo>();
+  const club = await clubRoleOf(ctx, clubId, cache);
+  if (!club.exists) throw new AccessDenied(`Club ${clubId} was not found.`);
+  if (!club.isAdmin) throw new AccessDenied(`Only the Owner or a Club Admin of club ${clubId} can list all its teams.`);
+  const rows = await ctx.fs.runQuery("", {
+    from: [{ collectionId: "metadata", allDescendants: true }],
+    where: { fieldFilter: { field: { fieldPath: "clubId" }, op: "EQUAL", value: { stringValue: clubId } } },
+    limit: 300,
+  });
+  const teams = [];
+  for (const r of rows) {
+    const parts = r.path.split("/");
+    if (parts.length !== 4 || parts[0] !== "teams") continue;
+    const a = await resolveAccess(ctx, parts[1], cache);
+    teams.push({
+      teamId: parts[1],
+      ...pick(r.data, ["teamName", "ageGroup", "season", "kind", "lastActivityUtc"]),
+      teamAdminCount: a.teamAdminCount >= 0 ? a.teamAdminCount : null,
+      myTeamRole: a.teamRole,
+      access: a.access,
+      canEditDetails: a.canEditDetails,
+      canEditRoster: a.canEditRoster,
+      canReadChat: a.canUseChat,
+    });
+  }
+  teams.sort((a: any, b: any) => String(a.teamName ?? "").localeCompare(String(b.teamName ?? "")));
+  return {
+    clubId, clubName: club.clubName, myClubRole: club.role, teams,
+    note: "Club admins (and the Owner) can read every club team and edit its Details (kit, duties, next match). They can edit the roster/lineup only while the team has no other team admin (full control), never while a game runs, and can't read a team's chat unless they are a member.",
+  };
+}
+
+/** Who is on a team (names and roles only), for its members and the club's Owner / Club Admins. */
+export async function listTeamMembers(ctx: ToolContext, t: string) {
+  const a = await requireRead(ctx, t);
+  const rows = await ctx.fs.runQuery(`teams/${t}`, { from: [{ collectionId: "members" }], limit: 300 });
+  const members = rows.map(r => ({
+    displayName: String(r.data.displayName ?? "") || null,
+    role: String(r.data.role ?? "member") === "admin" ? "admin" : "member",
+    isMe: r.id === ctx.uid,
+  })).sort((x, y) => (x.role === y.role ? String(x.displayName).localeCompare(String(y.displayName)) : x.role === "admin" ? -1 : 1));
+  return { teamId: t, access: a.access, count: members.length, admins: members.filter(m => m.role === "admin").length, members };
+}
+
 type Handler = (args: any) => Promise<unknown>;
 
 export function makeWrap(ctx: ToolContext) {
+  const record = async (tool: string, args: any, ok: boolean, result?: unknown, error?: string) => {
+    if (!ctx.activity) return;
+    const info = activityOf(result) ?? {};
+    try {
+      await ctx.activity.record({
+        kind: "mcp_activity", at: new Date().toISOString(), uid: ctx.uid, tool, client: ctx.clientName ?? "AI assistant", ok,
+        ...(args?.teamId && !info.teamId ? { teamId: String(args.teamId) } : {}),
+        ...(args?.clubId && !info.clubId ? { clubId: String(args.clubId) } : {}),
+        ...info, ...(error ? { error: error.slice(0, 200) } : {}),
+      });
+    } catch (e: any) {
+      console.error(JSON.stringify({ kind: "mcp_activity_error", tool, error: String(e?.message ?? e).slice(0, 200) }));
+    }
+  };
   return (tool: string, fn: Handler, write = false) => async (args: any) => {
     const start = Date.now();
     try {
       const result: any = await fn(args);
-      const count = result?.teams?.length ?? result?.messages?.length ?? result?.changes?.length ?? result?.players?.length ?? result?.onField?.length;
+      const count = result?.teams?.length ?? result?.clubs?.length ?? result?.members?.length ?? result?.messages?.length ?? result?.changes?.length ?? result?.players?.length ?? result?.onField?.length;
       audit({ uid: ctx.uid, tool, teamId: args?.teamId, ok: true, count, ms: Date.now() - start, ...(write ? { write: true } : {}) });
+      if (write) await record(tool, args, true, result);
       return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }], structuredContent: result };
     } catch (e: any) {
       const msg = e instanceof AccessDenied || e instanceof ToolRefused ? e.message
         : e instanceof FirestoreError ? (e.status === 403 ? "Permission denied by TurfTimer rules" : `Firestore error ${e.status}`)
         : "Internal error";
       audit({ uid: ctx.uid, tool, teamId: args?.teamId, ok: false, error: msg.slice(0, 120), ms: Date.now() - start, ...(write ? { write: true } : {}) });
+      // Refusals for a read-only connection are not changes; everything else a write tool refused is logged.
+      if (write && !/connection is read-only/.test(msg)) await record(tool, args, false, undefined, msg);
       return { isError: true, content: [{ type: "text" as const, text: msg }] };
     }
   };
@@ -212,8 +317,16 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
   const wrap = makeWrap(ctx);
   const ro = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 
-  server.registerTool("list_teams", { title: "List my teams", description: "Teams the signed-in user belongs to, with their role (admin/member).", inputSchema: {}, annotations: ro },
+  server.registerTool("list_teams", { title: "List my teams", description: "Teams the signed-in user belongs to, with their team role (admin/member) and, for club teams, their club role (owner/admin/member). Club Owners and Club Admins: use list_clubs and list_club_teams to see every team in your club, including ones you haven't joined.", inputSchema: {}, annotations: ro },
     wrap("list_teams", () => listTeams(ctx)));
+  server.registerTool("list_clubs", { title: "List my clubs", description: "Clubs the signed-in user belongs to, with their club role (owner, admin or member). Owners and Club Admins can manage the club's teams.", inputSchema: {}, annotations: ro },
+    wrap("list_clubs", () => listClubs(ctx)));
+  server.registerTool("list_club_teams", { title: "Club teams", description: "Every team in a club (name, age group, season, how many team admins) and what you can do on each: Club Owner / Club Admin only. Club admins can read all club teams and edit their Details (kit, duties, next match); roster/lineup only while a team has no other team admin; chat only on teams they've joined.",
+    inputSchema: { clubId: clubIdSchema }, annotations: ro },
+    wrap("list_club_teams", a => listClubTeams(ctx, a.clubId)));
+  server.registerTool("list_team_members", { title: "Team members", description: "Who has joined a team: display names and roles (admin/member) only. For team members and the club's Owner / Club Admins.",
+    inputSchema: { teamId }, annotations: ro },
+    wrap("list_team_members", a => listTeamMembers(ctx, a.teamId)));
   server.registerTool("get_messages_since", { title: "Team chat since", description: "Team chat messages newer than an ISO timestamp (oldest first, max 100). Deleted messages have text=null.",
     inputSchema: { teamId, since: isoSince, limit: z.number().int().min(1).max(100).optional() }, annotations: ro },
     wrap("get_messages_since", a => getMessagesSince(ctx, a.teamId, a.since, a.limit)));
