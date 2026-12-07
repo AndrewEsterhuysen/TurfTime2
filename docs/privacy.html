@@ -53,7 +53,7 @@
 <body>
     <div class="container">
         <h1>Privacy Policy for Turf Time</h1>
-        <p class="effective-date"><strong>Effective Date:</strong> 6 December 2026</p>
+        <p class="effective-date"><strong>Effective Date:</strong> 7 December 2026</p>
 
         <div class="summary">
 <strong>In short</strong>
@@ -61,7 +61,7 @@
 <li>Turf Time has <strong>no ads</strong>, <strong>no analytics or tracking</strong>, and we <strong>never sell</strong> your information.</li>
 <li>Turf Time has <strong>no user accounts or registration</strong> — no password and no login. The app automatically creates an <strong>anonymous device ID</strong>. You may type a display name for chat, and if you create a team or club you may optionally type an email for recovery reminders. Those details are not verified.</li>
 <li><strong>Local teams</strong> stay on your phone. <strong>Online (shared) teams and clubs</strong> store their data in the cloud (Google Firebase) so the people on the team can share it.</li>
-<li>Coaches and club administrators can enter <strong>junior players' names and dates of birth</strong>. Only club owners, club admins and coaches can see the club player list.</li>
+<li>Coaches and club administrators can enter <strong>junior players' names and dates of birth</strong>. Only club owners, club admins and coaches can see the club player list. If one of them connects an AI assistant, those names and dates of birth can pass through that assistant (section 3.4).</li>
 <li>You can leave or delete a team in the app, and you can email us at any time to ask for your information to be corrected or deleted.</li>
 </ul>
         </div>
@@ -177,8 +177,9 @@
 </ul>
 <p>The app does <strong>not</strong> read your device location, contacts, microphone or advertising identifier.</p>
 <h3>3.4 Connecting an AI assistant (optional)</h3>
-<p>If you choose <strong>Settings → Connect AI assistant</strong>, you can let an AI assistant that you use (such as ChatGPT, Claude, Grok or Copilot) read your online teams' information (teams, next match, kit, duties, roster, lineup and chat) and, if you choose "read and write", post chat messages as you and, if you are a team admin, update kit, duties, the next match and the roster or lineup. It cannot see Local teams, and it cannot do more than you can do in the app.</p>
-<p>To make this work our connector service (run by us in Sydney on Google Cloud) stores a short-lived one-time link code, the assistant's name, and a connection record containing your anonymous ID and the permission you chose. Codes and tokens are stored scrambled (hashed) and expire automatically (link codes after 10 minutes; a connection expires if it is unused for 30 days). Our server keeps operational logs of requests for security and troubleshooting. You can disconnect an assistant at any time in <strong>Settings → Connect AI assistant</strong>.</p>
+<p>If you choose <strong>Settings → Connect AI assistant</strong>, you can let an AI assistant that you use (such as ChatGPT, Claude, Grok or Copilot) work with your online teams and clubs. It can read what you can read in the app (teams, next match, kit, duties, roster, lineup, members, and chat on teams you belong to). If you choose "read and write", it can also do what your role allows in the app: post chat messages as you, update kit, duties, the next match and the roster or lineup, create teams and clubs, and, for club owners, club admins and coaches, work with the club player list. It cannot see Local teams, it cannot delete anything, and it cannot do more than you can do in the app.</p>
+<p><strong>Club player names and dates of birth.</strong> If you are a club owner, club admin or coach and you use the AI connection with the club player list, players' <strong>names, preferred names, full dates of birth</strong>, age groups and team assignments pass through the AI assistant you chose. For example, if you ask it to import players from a spreadsheet, notes or a photo, the assistant reads that file and sends the players to Turf Time, and it receives the club player list back when it checks for duplicates or assigns players to teams. That assistant is run by its own provider (for example OpenAI, Anthropic, xAI or Microsoft), not by us, and its provider's privacy policy and settings apply to what you share with it, including whether it keeps or learns from your conversations. Only connect an assistant you trust with junior players' details, and only use it with the club player list if you have the right to share those details (section 12).</p>
+<p>To make this work our connector service (run by us in Sydney on Google Cloud) stores a short-lived one-time link code, the assistant's name, and a connection record containing your anonymous ID and the permission you chose. Codes and tokens are stored scrambled (hashed) and expire automatically (link codes after 10 minutes; a connection expires if it is unused for 30 days). When the assistant prepares a change for you to check first (such as a player import or the same update to several teams), the prepared change is kept for up to 30 minutes and then deleted. For each change the assistant makes, we keep an activity record (which tool, when, which team or club, the record IDs involved, and which fields changed with their old and new values, such as a kit colour or a roster name; never chat text or dates of birth) for up to 400 days, for security and to answer questions about who changed what. Our server also keeps operational logs of requests for security and troubleshooting. You can disconnect an assistant at any time in <strong>Settings → Connect AI assistant</strong>.</p>
 <p>What the assistant does with the information it reads is governed by that assistant provider's own privacy policy, not ours. Only connect an assistant you trust.</p>
 <h2>4. What we do not collect or do</h2>
 <ul>
@@ -243,11 +244,11 @@
 <li><strong>Google (Firebase and Google Cloud)</strong> – creating anonymous device IDs, the cloud database, photo storage, cloud functions that send notifications and tidy up old teams, push messaging, and the AI-connector service.</li>
 <li><strong>Apple Push Notification service and Google Firebase Cloud Messaging</strong> – to deliver chat notifications to your device.</li>
 <li><strong>An email delivery service connected to our Firebase project</strong> – only to send the optional recovery reminder email described above.</li>
-<li><strong>The AI assistant you connect</strong> – only if you set it up (section 3.4).</li>
+<li><strong>The AI assistant you connect and its provider</strong> – only if you set it up, and only what you or your assistant send or read through it, which can include club player names and dates of birth (section 3.4).</li>
 </ul>
 <p>Other people see information only as described in section 6, or if you choose to share it yourself (for example, when you email or share a match report, a team QR code or an invite). We may also disclose information if the law requires it, or to protect someone's safety or our legal rights.</p>
 <h2>8. Where information is stored</h2>
-<p>Online team and club data is stored on Google's Firebase servers, primarily in the United States. Chat photos are stored in Google Cloud Storage in the United States (us-central1). Our cloud functions run in the United States, and our AI-connector service runs in Sydney, Australia. This means your information can be stored and processed outside Australia. Google is bound by its own security and privacy commitments for these services. By using online teams and clubs you understand that information is handled in this way.</p>
+<p>Online team and club data is stored on Google's Firebase servers, primarily in the United States. Chat photos are stored in Google Cloud Storage in the United States (us-central1). Our cloud functions run in the United States, and our AI-connector service runs in Sydney, Australia. This means your information can be stored and processed outside Australia. If you connect an AI assistant, what it reads or sends is also processed wherever that assistant's provider runs it, which is often outside Australia. Google is bound by its own security and privacy commitments for these services. By using online teams and clubs you understand that information is handled in this way.</p>
 <p>Local team data stays on your device.</p>
 <h2>9. How long we keep information</h2>
 <ul>
@@ -257,7 +258,7 @@
 <li><strong>Chat messages</strong>: "Delete for everyone" hides a message from the team. The hidden record may remain stored (not shown to anyone) until the team is deleted, or until you ask us to remove it.</li>
 <li><strong>Chat photos</strong>: photo files are not yet removed automatically when a message or team is deleted. Email us and we will delete them.</li>
 <li><strong>Anonymous device ID</strong>: kept while the app is installed and you use it. On request we will delete it.</li>
-<li><strong>AI connector records</strong>: link codes expire after 10 minutes, and connections after 30 days unused or when you disconnect.</li>
+<li><strong>AI connector records</strong>: link codes expire after 10 minutes, prepared changes after 30 minutes, connections after 30 days unused or when you disconnect, and activity records of changes made through the assistant after 400 days.</li>
 <li><strong>Push tokens</strong>: kept on your membership until you leave the team or the team is deleted.</li>
 <li><strong>Backups and logs</strong>: our cloud provider may keep short-term technical logs and backups, which are overwritten on their normal schedule.</li>
 </ul>
@@ -281,7 +282,7 @@
 <p>If you are not satisfied with our response, you can complain to us first. You can also contact the Office of the Australian Information Commissioner (OAIC) at www.oaic.gov.au.</p>
 <h2>12. Children and junior players</h2>
 <p>Turf Time is a tool for coaches, managers, club administrators and parents. It is <strong>not directed at children</strong>, and children are not meant to create their own teams or chat. We do not knowingly collect information directly from children under 13.</p>
-<p>Junior players' details (name, optional preferred name, full date of birth, team and statistics) are entered by adults – the club owner, club admins and coaches – who are responsible for having the right to enter them, for example with a parent or guardian's agreement under the club's own registration terms. Club player lists are visible only to the club's owner, admins and coaches, never publicly. Parents on a team see only the roster of that team.</p>
+<p>Junior players' details (name, optional preferred name, full date of birth, team and statistics) are entered by adults – the club owner, club admins and coaches – who are responsible for having the right to enter them, for example with a parent or guardian's agreement under the club's own registration terms. Club player lists are visible only to the club's owner, admins and coaches, never publicly. If an owner, admin or coach uses an AI assistant with the club player list, those details also pass through that assistant (section 3.4), so the same responsibility applies. Parents on a team see only the roster of that team.</p>
 <p>Parents or guardians can ask the club or us to see, correct or delete a child's details at any time. Email us and we will act on it, or tell you who at the club can.</p>
 <h2>13. Security</h2>
 <ul>
