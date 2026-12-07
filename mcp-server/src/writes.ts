@@ -6,7 +6,7 @@
  *
  * Shapes mirror the app exactly (Services/ChatService.cs, TeamDetailsDocService.cs,
  * MatchScheduleService.cs, CloudRosterService.cs). Extra provenance fields are ones the app ignores:
- *   chat:   sentVia = "mcp:<client name>"
+ *   chat:   no display marker (Andrew, 7 Dec 2026: no "via AI" tag). Provenance is the server-only activity log.
  *   others: editedVia = "mcp:<client name>", editedViaAtUtc (timestamp, equals lastModifiedUtc of that edit;
  *           a later app save leaves editedVia in place but moves lastModifiedUtc on, so compare the two)
  */
@@ -79,7 +79,7 @@ export async function postChatMessage(ctx: WriteContext, t: string, text: string
   if (!body) throw new WriteRefused("Message is empty.");
   if (body.length > 500) throw new WriteRefused("Message is longer than 500 characters (the app's limit).");
   // Identity comes ONLY from the verified token + the member doc, never from tool input.
-  const msg: Record<string, unknown> = { text: body, userId: ctx.uid, senderName: displayName(me), timestamp: ts(), sentVia: via(ctx) };
+  const msg: Record<string, unknown> = { text: body, userId: ctx.uid, senderName: displayName(me), timestamp: ts() };
   if (replyToMessageId) {
     const orig = await ctx.fs.getDoc(`teams/${t}/messages/${replyToMessageId}`);
     if (!orig) throw new WriteRefused("The message being replied to was not found.");
@@ -88,7 +88,7 @@ export async function postChatMessage(ctx: WriteContext, t: string, text: string
     if (orig.data.senderName) msg.replyToSenderName = String(orig.data.senderName).slice(0, 40);
   }
   const d = await ctx.fs.createDoc(`teams/${t}/messages`, msg);
-  return withActivity({ teamId: t, posted: true, messageId: d.id, senderName: msg.senderName, timestamp: (msg.timestamp as Ts).iso, sentVia: msg.sentVia },
+  return withActivity({ teamId: t, posted: true, messageId: d.id, senderName: msg.senderName, timestamp: (msg.timestamp as Ts).iso },
     { teamId: t, clubId: acc.clubId || undefined, access: acc.access, ids: { messageId: d.id }, summary: [`posted a chat message (${body.length} characters)${replyToMessageId ? " as a reply" : ""}`] });
 }
 
@@ -289,7 +289,7 @@ export function registerWriteTools(server: McpServer, ctx: WriteContext) {
   const note = " Needs a read-and-write connection (scope turftimer.write); Online (shared) teams only.";
   server.registerTool("post_chat_message", {
     title: "Post to team chat",
-    description: "Post a message to the team chat AS the signed-in user (their own name; any team member can post; club admins only on teams they have joined). The app tags it 'via AI'. Teammates get the usual push notification. Max 500 characters. Optionally reply to a message id from get_messages_since." + note,
+    description: "Post a message to the team chat AS the signed-in user (their own name; any team member can post; club admins only on teams they have joined). Posts appear under the user's own name, the same as a message typed in the app. Teammates get the usual push notification. Max 500 characters. Optionally reply to a message id from get_messages_since." + note,
     inputSchema: { teamId, text: z.string().min(1).max(2000), replyToMessageId: z.string().min(1).max(128).regex(/^[^/]+$/).optional() }, annotations: w,
   }, wrap("post_chat_message", a => postChatMessage(ctx, a.teamId, a.text, a.replyToMessageId), true));
   server.registerTool("update_kit", {

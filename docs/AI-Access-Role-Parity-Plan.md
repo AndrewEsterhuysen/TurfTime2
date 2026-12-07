@@ -11,8 +11,9 @@ Andrew approved the 4-phase plan and these defaults:
 - **No team recovery codes for club teams.** Club teams created through the AI return no Team Owner Recovery Code; the club Owner can always take a club team back. Standalone teams and clubs keep their codes.
 - **Create cap:** about 60 club teams a day for a club's own Owner and Club Admins (clubs plus standalone teams stay at 20 a day).
 - **Deletes stay out of the AI** (teams, players, members).
-- **"via AI" tag** on chat messages an AI posted.
+- **"via AI" tag reversed (Andrew, 7 December 2026).** Phase 1 had shown "Name · via AI" on chat messages the AI posted, and the server marked those posts with `sentVia`. Andrew asked for the tag to be removed. Chat posts from the AI now look like the user's own messages: the server no longer writes `sentVia`, and the app has no tag. Provenance stays in the server-only activity log (`mcp_audit`), which was already approved.
 - **Dates of birth (answers open question 5):** if a spreadsheet has player names and dates of birth, the AI must enter those DOBs into the club player records when it creates teams. DOBs therefore go through the AI. Phase 2 tools take and store full DOBs (as the app's Add Player does, which needs a DOB), and the privacy policy section 3.4 must say so before phase 2 ships.
+- **Answers to open questions (Andrew, 7 December 2026):** Q2 the club admin who creates a club team via the AI stays team admin, the same as the app. Q6 there is one read-and-write choice, with no separate bulk permission. Q8 the AI log stays on the server only, with no in-app list. Q9 there is no extra `via: "mcp"` rule, because the existing rules are enough. Q10 the AI refuses to rename slots linked to a club player and points to the club player record. Q11 the AI work runs in parallel, since the Field View and Help quirks are parked.
 
 Phase 1 was built on branch `feature/ai-role-parity-phase1` (see the PR). Phase 2 waits for confirmation.
 
@@ -142,7 +143,7 @@ Effort is working days of Dev time, including tests, excluding Andrew's validati
 - New read tools: `list_clubs` (my clubs plus role), `list_club_teams` (name, age group, season, has a team admin, member count), `list_team_members` (club admin, team admin). `list_teams` also reports club role and `teamAdminCount`.
 - Durable audit: the server writes one document per write call with the Admin SDK to a server-only collection (for example `mcp_audit`): uid, acting role, club, team, tool, changed fields before and after (no chat text, no DOBs), plan id, client name, result. No rules deploy is needed, because the Admin SDK bypasses rules and the existing `mcp_*` pattern already does this. Add a TTL setting (about 12 months) to `firestore.indexes.json`. Careful: production also has four TTL overrides that are not in that file yet, and a full index deploy would remove them, so add them in the same change.
 - Optional 1b (needs rules deploy, ask first): mirror the audit to `clubs/{c}/aiAudit` so the club owner can read it in the app. Optional defence-in-depth rule on the `via: "mcp"` claim for the most sensitive paths.
-- Small app change: show a small "via AI" tag on chat messages with `sentVia`.
+- ~~Small app change: show a small "via AI" tag on chat messages with `sentVia`.~~ Reversed 7 Dec: no tag; chat posts look like the user's own; provenance is the server-only activity log only.
 - Update privacy policy 3.4 and `docs/MCP-API.md`. Update `list_teams` and tool descriptions.
 - **Exit test:** role matrix passes (section 5); no rules changes.
 
@@ -187,13 +188,13 @@ No rules change is needed for phases 1 to 4 if audit and plans use the Admin SDK
 ## 6. Open questions for Andrew
 
 1. **Codes through the AI.** Should `create_team` keep returning the Team Owner Recovery Code and invite to the AI chat? Options: (a) as now; (b) for club teams skip the team recovery code, since the club owner's way back in already exists, and only return invite codes; (c) store the codes for the club owner to reveal in the app. I suggest (b).
-2. **Who holds the team-admin seat on AI-created club teams?** Today the creating club admin becomes team admin of every team, matching the app. For 30 teams that is 30 seats to hand over later. Alternative: leave the seat empty (club-managed) and let a coach be promoted.
+2. ~~**Who holds the team-admin seat on AI-created club teams?**~~ Decided 7 Dec: the creating club admin stays team admin, the same as the app.
 3. **Create cap.** Is about 60 teams a day for an owner or admin creating under their own club right, or should it be higher?
 4. **Deletes.** Keep all deletes (team, player, member) out of the AI, or allow later with preview plus typed confirmation?
 5. ~~**Children's dates of birth.**~~ Decided 6 Dec: DOBs from spreadsheets go through the AI into club player records (see Decisions). Club player tools would send DOBs to the user's AI provider. Acceptable with a privacy policy update, or should the AI see age band and age-group eligibility only, with DOB typed only in the app?
-6. **Separate bulk consent.** Do you want a separate "club-wide bulk changes" permission on the connect screen (my suggestion), or one read-and-write choice?
-7. **AI chat posts.** Add a visible "via AI" tag in chat?
-8. **Audit visibility.** Should the club owner see an "AI activity" list in the app? That needs a rules deploy.
-9. **Defence-in-depth rule** on the `via: "mcp"` claim for sensitive paths. Worth the extra rules deploy, or not needed?
-10. **Roster rename of linked players.** For slots linked to a club player, refuse a rename from the AI (my suggestion), or unlink?
-11. **Order.** Phase 1, then 2, then 3 and 4 as wanted. Does the AI need to wait for the app's remaining Field View and Help work, or run in parallel?
+6. ~~**Separate bulk consent.**~~ Decided 7 Dec: one read-and-write choice, no separate bulk permission.
+7. ~~**AI chat posts.** Add a visible "via AI" tag in chat?~~ Approved 6 Dec, reversed 7 Dec: no tag. Provenance stays in the server-only activity log.
+8. ~~**Audit visibility.**~~ Decided 7 Dec: the AI log stays on the server only, with no in-app list.
+9. ~~**Defence-in-depth rule** on the `via: "mcp"` claim.~~ Decided 7 Dec: no extra AI rule; the existing rules are enough.
+10. ~~**Roster rename of linked players.**~~ Decided 7 Dec: the AI refuses to rename slots linked to a club player and points to the club player record.
+11. ~~**Order.**~~ Decided 7 Dec: the AI work runs in parallel, since the Field View and Help quirks are parked.

@@ -237,7 +237,7 @@ test("scope: no scope param offers the choice; 'Allow read and write' grants wri
   assert.equal(r.isError, undefined, JSON.stringify(r));
   const posted = JSON.parse(r.content[0].text);
   const doc = fake.docs[`teams/T1/messages/${posted.messageId}`];
-  assert.equal(doc.userId, "bob"); assert.equal(doc.senderName, "Bob"); assert.equal(doc.sentVia, "mcp:Claude");
+  assert.equal(doc.userId, "bob"); assert.equal(doc.senderName, "Bob"); assert.equal("sentVia" in doc, false);
 });
 
 test("scope: refresh can't widen a read-only grant to write; can narrow a write grant to read", async () => {

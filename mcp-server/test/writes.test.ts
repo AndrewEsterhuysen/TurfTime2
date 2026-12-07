@@ -67,9 +67,8 @@ const preOf = (w: any) => w.body.writes[0].currentDocument;
 test("chat: a member posts in their own name with the app's message shape; sender comes from the token, not input", async () => {
   const { data } = await call("tok-mem", "post_chat_message", { teamId: "T1", text: "  Running 5 min late  ", senderName: "Coach Andy", userId: "admin" });
   const d = fake.docs[`teams/T1/messages/${data.messageId}`];
-  assert.deepEqual(Object.keys(d).sort(), ["senderName", "sentVia", "text", "timestamp", "userId"]);
+  assert.deepEqual(Object.keys(d).sort(), ["senderName", "text", "timestamp", "userId"]);
   assert.equal(d.userId, "mem"); assert.equal(d.senderName, "Mem"); assert.equal(d.text, "Running 5 min late");
-  assert.equal(d.sentVia, "mcp:dev token");
   assert.match(String(d.timestamp), /^\d{4}-\d\d-\d\dT/);
   assert.ok(writes()[0].body.fields.timestamp.timestampValue, "timestamp is a Firestore timestamp like the app's");
 });

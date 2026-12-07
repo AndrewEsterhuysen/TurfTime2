@@ -42,15 +42,6 @@ public sealed class ChatMessage
 	public int ImageWidth { get; set; }
 	public int ImageHeight { get; set; }
 
-	/// <summary>Set by the TurfTimer AI connection ("mcp:&lt;assistant name&gt;") when an AI assistant posted for the user.</summary>
-	public string? SentVia { get; set; }
-
-	/// <summary>True when an AI assistant posted this message on the sender's behalf (chat shows "via AI").</summary>
-	public bool IsViaAi => TurfTime2.Helpers.ChatMessageParser.IsViaAi(SentVia);
-
-	/// <summary>Name line is shown for others' messages, and for my own when an AI posted it.</summary>
-	public bool ShowSenderName => !IsMine || IsViaAi;
-
 	/// <summary>Local-only upload state for optimistic photo sends.</summary>
 	public ChatUploadState UploadState { get; set; }
 

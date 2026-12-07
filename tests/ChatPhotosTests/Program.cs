@@ -383,24 +383,6 @@ if (File.Exists(chatSrc))
     try { Directory.Delete(dir, true); } catch { }
 }
 
-// "via AI" tag on messages the TurfTimer AI connection posted (sentVia = "mcp:<assistant>").
-{
-    using var viaDoc = System.Text.Json.JsonDocument.Parse("""{"senderName":{"stringValue":"Coach Andy"},"sentVia":{"stringValue":"mcp:Claude"},"text":{"stringValue":"hi"}}""");
-    var viaMsg = ChatMessageParser.FromRestFields("m1", viaDoc.RootElement, "other", false, "hi", "andy");
-    Check(viaMsg.SentVia == "mcp:Claude" && viaMsg.IsViaAi, "sentVia parsed from REST; IsViaAi");
-    Check(viaMsg.ShowSenderName, "others' AI message shows its name line");
-    using var plainDoc = System.Text.Json.JsonDocument.Parse("""{"senderName":{"stringValue":"Mem"},"text":{"stringValue":"hi"}}""");
-    var plain = ChatMessageParser.FromRestFields("m2", plainDoc.RootElement, "me", false, "hi", "me");
-    Check(plain.SentVia is null && !plain.IsViaAi && !plain.ShowSenderName, "my own normal message: no tag, no name line");
-    var mineViaAi = new ChatMessage { IsMine = true, SentVia = "mcp:Grok" };
-    Check(mineViaAi.ShowSenderName, "my own AI-posted message shows the name line");
-    Check(ChatMessageParser.DisplaySenderName(false, "Coach Andy", "mcp:Claude") == "Coach Andy · via AI", "others: name · via AI");
-    Check(ChatMessageParser.DisplaySenderName(true, "x", "mcp:Grok") == "You · via AI", "mine: You · via AI");
-    Check(ChatMessageParser.DisplaySenderName(false, "", null) == "Teammate", "blank name -> Teammate, no tag");
-    Check(ChatMessageParser.DisplaySenderName(false, "Coach Andy · via AI", "mcp:Claude") == "Coach Andy · via AI", "tag is not doubled on refresh");
-    Check(!ChatMessageParser.IsViaAi("app") && !ChatMessageParser.IsViaAi(""), "only mcp: marks an AI post");
-}
-
 Console.WriteLine(fails == 0 ? "ALL PASS" : $"{fails} FAILED");
 return fails;
 

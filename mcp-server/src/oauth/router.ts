@@ -260,7 +260,7 @@ function consentHtml(reqId: string, clientName: string, redirectUri: string, wri
   const intro = writeRequested
     ? `<div class="box"><b>${esc(clientName)}</b> <small>(returns to ${esc(host)})</small> is asking for <b>read and write</b> access to your TurfTimer teams, with exactly the rights you have in the app.
 <p><b>Read:</b> kit, duties, next match, roster and lineup, members and team chat messages. Club Owners and Club Admins can also read their club's teams (not their chat unless they have joined).</p>
-<p><b>Write (as you):</b> post chat messages in your name; (shown as &ldquo;via AI&rdquo;); where you are a team admin or club admin, change kit, duties and the next match, and (as the app allows) player names, positions and the pitch lineup; club Owners and Club Admins can create club teams. It cannot run a game or delete teams, members or messages. Changes are recorded in an activity log.</p></div>
+<p><b>Write (as you):</b> post chat messages in your name; where you are a team admin or club admin, change kit, duties and the next match, and (as the app allows) player names, positions and the pitch lineup; club Owners and Club Admins can create club teams. It cannot run a game or delete teams, members or messages. Changes are recorded in an activity log.</p></div>
 <p>You can allow <b>read-only</b> instead.</p>`
     : `<div class="box"><b>${esc(clientName)}</b> <small>(returns to ${esc(host)})</small> wants <b>read-only</b> access to your TurfTimer teams (and, for Club Owners and Club Admins, their club's teams):
 kit, duties, next match, roster and lineup, members and team chat messages. It cannot post, edit or delete anything.</div>`;
