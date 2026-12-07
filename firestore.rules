@@ -775,13 +775,33 @@ service cloud.firestore {
         && (!('imageHeight' in request.resource.data) || request.resource.data.imageHeight is int);
     }
 
+    // Club announcement (AI phase 2, Andrew 7 Dec 2026): the club Owner / a Club Admin of the team's
+    // club posts one labelled text message. Post-only: reading the chat still needs canReadTeam.
+    // Fixed keys, text only (no photo, no reply), and the label can't be forged by members (below).
+    function clubAnnouncementOk(teamId) {
+      let d = request.resource.data;
+      return isClubAdminOfTeam(teamId)
+        && d.keys().hasOnly(['text', 'userId', 'senderName', 'timestamp', 'kind', 'clubId', 'clubName'])
+        && d.kind == 'club_announcement'
+        && d.userId == request.auth.uid
+        && d.text is string && d.text.size() > 0 && d.text.size() <= 500
+        && d.clubId == get(teamMetaPath(teamId)).data.clubId
+        && d.get('clubName', '') is string && d.get('clubName', '').size() <= 80
+        && d.get('senderName', '') is string && d.get('senderName', '').size() <= 40
+        && d.timestamp is timestamp;
+    }
+
     match /teams/{teamId}/messages/{messageId} {
       allow read: if canReadTeam(teamId);
-      allow create: if isTeamMember(teamId)
-        && request.resource.data.userId == request.auth.uid
-        && request.resource.data.text is string
-        && request.resource.data.text.size() <= 500
-        && (request.resource.data.text.size() > 0 || hasChatImage(teamId));
+      allow create: if (
+          isTeamMember(teamId)
+          && request.resource.data.userId == request.auth.uid
+          && request.resource.data.text is string
+          && request.resource.data.text.size() <= 500
+          && (request.resource.data.text.size() > 0 || hasChatImage(teamId))
+          && request.resource.data.get('kind', '') != 'club_announcement'
+        )
+        || clubAnnouncementOk(teamId);
 
       allow update: if isTeamMember(teamId) && (
         // Toggle reactions — only the reactions map may change

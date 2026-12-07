@@ -10,9 +10,12 @@ import { FirestoreUserClient, FirestoreError, FsDoc } from "./firestore.js";
 import { audit } from "./audit.js";
 import { AccessDenied, requireRead, requireChat, resolveAccess, clubRoleOf, ClubRoleInfo } from "./permissions.js";
 import { ActivitySink, activityOf } from "./activity.js";
+import type { Store } from "./oauth/store.js";
 
 export { AccessDenied };
-export interface ToolContext { uid: string; fs: FirestoreUserClient; clientName?: string; activity?: ActivitySink; }
+export interface ToolContext { uid: string; fs: FirestoreUserClient; clientName?: string; activity?: ActivitySink; canWrite?: boolean;
+  /** Server-only store (preview plans, mcp_plans). */
+  store?: Store; }
 
 const teamId = z.string().min(1).max(128).regex(/^[^/]+$/, "teamId must not contain '/'");
 const isoSince = z.string().datetime({ offset: true }).describe("ISO-8601 timestamp, e.g. 2026-11-01T00:00:00Z");

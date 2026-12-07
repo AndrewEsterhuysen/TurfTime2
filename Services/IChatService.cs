@@ -33,6 +33,20 @@ public sealed class ChatMessage
 	public DateTimeOffset? PinnedAt { get; set; }
 	public string? PinnedBy { get; set; }
 
+	/// <summary>
+	/// Message kind. Empty for normal chat; <see cref="Helpers.ChatMessageParser.ClubAnnouncementKind"/>
+	/// for a club announcement posted by the club Owner / a Club Admin (AI phase 2).
+	/// </summary>
+	public string Kind { get; set; } = "";
+
+	/// <summary>Club name carried on a club announcement.</summary>
+	public string? ClubName { get; set; }
+
+	public bool IsClubAnnouncement => Helpers.ChatMessageParser.IsClubAnnouncement(Kind);
+
+	/// <summary>"Club announcement · Cape Crusaders" (empty for normal messages).</summary>
+	public string AnnouncementLabel => IsClubAnnouncement ? Helpers.ChatMessageParser.AnnouncementLabel(ClubName) : "";
+
 	/// <summary>Firebase Storage path teams/{teamId}/chat/{messageId}/full.jpg.</summary>
 	public string? ImagePath { get; set; }
 

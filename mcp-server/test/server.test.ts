@@ -83,8 +83,12 @@ test("rejects missing/invalid bearer", async () => {
 test("exposes the eleven read-only tools and seven write tools (annotated)", async () => {
   const c = await client("tok-bob");
   const { tools } = await c.listTools();
-  const READ = ["get_changes_since", "get_duties", "get_fixtures", "get_kit", "get_lineup", "get_messages_since", "get_roster", "list_club_teams", "list_clubs", "list_team_members", "list_teams"];
-  const WRITE = ["create_club", "create_team", "post_chat_message", "update_duties", "update_kit", "update_next_fixture", "update_roster"];
+  const READ = ["get_changes_since", "get_duties", "get_fixtures", "get_kit", "get_lineup", "get_messages_since", "get_roster", "list_club_teams", "list_clubs", "list_team_members", "list_teams",
+    // phase 2: list + previews (previews save nothing to TurfTimer; apply tools write)
+    "list_club_players", "preview_club_player_import", "preview_multi_team_update", "preview_club_announcement"];
+  const WRITE = ["create_club", "create_team", "post_chat_message", "update_duties", "update_kit", "update_next_fixture", "update_roster",
+    "apply_club_player_import", "assign_club_players", "unassign_club_players", "update_club_player", "set_team_roster_from_club_players", "update_team_settings",
+    "apply_multi_team_update", "apply_club_announcement"];
   assert.deepEqual(tools.map(t => t.name).sort(), [...READ, ...WRITE].sort());
   for (const t of tools) assert.equal(t.annotations?.readOnlyHint, READ.includes(t.name), t.name);
   await c.close();

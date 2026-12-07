@@ -44,7 +44,7 @@ const displayName = (m: FsDoc | null) => {
   return (n || "Someone").slice(0, 40);
 };
 /** Name shown as "updated by": the team member name, else the club member name, else "Club admin". */
-async function editorName(ctx: ToolContext, a: TeamAccess): Promise<string> {
+export async function editorName(ctx: ToolContext, a: TeamAccess): Promise<string> {
   if (a.member) return displayName(a.member);
   if (a.clubId) {
     const cm = await ctx.fs.getDoc(`clubs/${a.clubId}/members/${ctx.uid}`).catch(() => null);
@@ -96,31 +96,54 @@ export async function postChatMessage(ctx: WriteContext, t: string, text: string
 export const KIT_FIELDS = ["arrive", "warmUp", "game", "departure", "nonPlaying", "specialEvent"] as const;
 export const DUTIES_FIELDS = ["officer", "canteen", "groundsSetup", "groundsPackup", "other"] as const;
 
-async function updateDetails(ctx: WriteContext, t: string, doc: "kit" | "duties", allowed: readonly string[], input: Record<string, unknown>) {
-  gateWrite(ctx);
-  const acc = await requireDetailsEdit(ctx, t);
-  const changes: Record<string, unknown> = {};
+/** Validated kit / duties field changes (trimmed, max 1000 characters). */
+export function detailsChanges(allowed: readonly string[], input: Record<string, unknown>): Record<string, string> {
+  const changes: Record<string, string> = {};
   for (const k of allowed) if (typeof input[k] === "string") {
     const v = clean(input[k] as string).trim();
     if (v.length > 1000) throw new WriteRefused(`${k} is longer than 1000 characters.`);
     changes[k] = v;
   }
   if (!Object.keys(changes).length) throw new WriteRefused(`Give at least one of: ${allowed.join(", ")}.`);
+  return changes;
+}
+
+export type DetailsDoc = "kit" | "duties" | "location";
+
+/**
+ * Write one Details doc exactly as the app does, guarded by the doc's updateTime as read (or "must not
+ * exist" when it was missing). Returns the before/after diff for the activity log.
+ */
+export async function commitDetails(ctx: WriteContext, acc: TeamAccess, t: string, doc: DetailsDoc, changes: Record<string, string>, cur: FsDoc | null) {
   const path = `teams/${t}/details/${doc}`;
-  const cur = await ctx.fs.getDoc(path);
   const now = ts();
-  const data = { ...changes, lastModifiedUtc: now, updatedByUid: ctx.uid, editedVia: via(ctx), editedViaAtUtc: now };
+  let data: Record<string, unknown>;
+  let base: Record<string, string> = {};
+  if (doc === "location") {
+    // A new doc gets every field the app reads (empty strings), like MatchScheduleService's full upload.
+    base = cur ? {} : Object.fromEntries(LOCATION_FIELDS.map(k => [k, ""]));
+    data = { ...base, ...changes, schemaVersion: 1, lastModifiedUtc: now, updatedByUid: ctx.uid, updatedByDisplayName: await editorName(ctx, acc), editedVia: via(ctx), editedViaAtUtc: now };
+  } else data = { ...changes, lastModifiedUtc: now, updatedByUid: ctx.uid, editedVia: via(ctx), editedViaAtUtc: now };
   await conflictWrap(ctx.fs.patchDoc(path, data, cur?.updateTime ? { updateTime: cur.updateTime } : { exists: false }));
   const diff = Object.fromEntries(Object.entries(changes).map(([k, v]) => [k, { before: cur?.data[k] ?? null, after: v }]));
+  const label = doc === "location" ? "nextMatch" : doc;
+  return { now, base, diff, summary: Object.entries(diff).map(([k, d]) => `${label}.${k}: ${show(d.before)} -> ${show(d.after)}`) };
+}
+
+async function updateDetails(ctx: WriteContext, t: string, doc: "kit" | "duties", allowed: readonly string[], input: Record<string, unknown>) {
+  gateWrite(ctx);
+  const acc = await requireDetailsEdit(ctx, t);
+  const changes = detailsChanges(allowed, input);
+  const cur = await ctx.fs.getDoc(`teams/${t}/details/${doc}`);
+  const { now, diff, summary } = await commitDetails(ctx, acc, t, doc, changes, cur);
   return withActivity({ teamId: t, updated: doc, fields: changes, lastModifiedUtc: now.iso },
-    { teamId: t, clubId: acc.clubId || undefined, access: acc.access, changes: diff,
-      summary: Object.entries(diff).map(([k, d]) => `${doc}.${k}: ${show(d.before)} -> ${show(d.after)}`) });
+    { teamId: t, clubId: acc.clubId || undefined, access: acc.access, changes: diff, summary });
 }
 export const updateKit = (ctx: WriteContext, t: string, a: Record<string, unknown>) => updateDetails(ctx, t, "kit", KIT_FIELDS, a);
 export const updateDuties = (ctx: WriteContext, t: string, a: Record<string, unknown>) => updateDetails(ctx, t, "duties", DUTIES_FIELDS, a);
 
 // ---- Next fixture (teams/{t}/details/location; MatchScheduleService) ----------------------------
-const LOCATION_FIELDS = ["matchDate", "matchTime", "arriveTime", "locationName", "latitude", "longitude", "mapsLink"] as const;
+export const LOCATION_FIELDS = ["matchDate", "matchTime", "arriveTime", "locationName", "latitude", "longitude", "mapsLink"] as const;
 
 function normTime(v: string, name: string): string {
   if (v === "") return "";
@@ -142,9 +165,8 @@ function normCoord(v: string, name: string, max: number): string {
   return v.trim();
 }
 
-export async function updateNextFixture(ctx: WriteContext, t: string, a: Record<string, unknown>) {
-  gateWrite(ctx);
-  const acc = await requireDetailsEdit(ctx, t);
+/** Validated next-match field changes (same formats the app writes). */
+export function fixtureChanges(a: Record<string, unknown>): Record<string, string> {
   const changes: Record<string, string> = {};
   for (const k of LOCATION_FIELDS) {
     if (typeof a[k] !== "string") continue;
@@ -158,18 +180,18 @@ export async function updateNextFixture(ctx: WriteContext, t: string, a: Record<
     changes[k] = v;
   }
   if (!Object.keys(changes).length) throw new WriteRefused(`Give at least one of: ${LOCATION_FIELDS.join(", ")}.`);
-  const path = `teams/${t}/details/location`;
-  const cur = await ctx.fs.getDoc(path);
-  const now = ts();
-  // A new doc gets every field the app reads (empty strings), like MatchScheduleService's full upload.
-  const base = cur ? {} : Object.fromEntries(LOCATION_FIELDS.map(k => [k, ""]));
-  const data = { ...base, ...changes, schemaVersion: 1, lastModifiedUtc: now, updatedByUid: ctx.uid, updatedByDisplayName: await editorName(ctx, acc), editedVia: via(ctx), editedViaAtUtc: now };
-  await conflictWrap(ctx.fs.patchDoc(path, data, cur?.updateTime ? { updateTime: cur.updateTime } : { exists: false }));
-  const after = { ...(cur?.data ?? {}), ...base, ...changes };
-  const diff = Object.fromEntries(Object.entries(changes).map(([k, v]) => [k, { before: cur?.data[k] ?? null, after: v }]));
+  return changes;
+}
+
+export async function updateNextFixture(ctx: WriteContext, t: string, a: Record<string, unknown>) {
+  gateWrite(ctx);
+  const acc = await requireDetailsEdit(ctx, t);
+  const changes = fixtureChanges(a);
+  const cur = await ctx.fs.getDoc(`teams/${t}/details/location`);
+  const { now, base, diff, summary } = await commitDetails(ctx, acc, t, "location", changes, cur);
+  const after: Record<string, unknown> = { ...(cur?.data ?? {}), ...base, ...changes };
   return withActivity({ teamId: t, updated: "next fixture", fixture: Object.fromEntries(LOCATION_FIELDS.map(k => [k, after[k] ?? ""])), lastModifiedUtc: now.iso },
-    { teamId: t, clubId: acc.clubId || undefined, access: acc.access, changes: diff,
-      summary: Object.entries(diff).map(([k, d]) => `nextMatch.${k}: ${show(d.before)} -> ${show(d.after)}`) });
+    { teamId: t, clubId: acc.clubId || undefined, access: acc.access, changes: diff, summary });
 }
 
 // ---- Roster / lineup (teams/{t}/roster/data; mirrors GameViewModel.SetPlayerPosition/PlaceOrSwapOnFieldCell) ----
@@ -199,15 +221,15 @@ function findPlayer(players: P[], ref: string | number): P {
   throw new WriteRefused(`No player "${r}" on this roster. Use get_roster (includeUnnamed: true) to see names and slot numbers.`);
 }
 
-export async function updateRoster(ctx: WriteContext, t: string, changes: PlayerChange[]) {
-  gateWrite(ctx);
-  const acc = await requireRosterEdit(ctx, t);
-  if (!Array.isArray(changes) || changes.length === 0 || changes.length > 16) throw new WriteRefused("Give 1 to 16 changes.");
-  const path = `teams/${t}/roster/data`;
-  const cur = await ctx.fs.getDoc(path);
-  // A brand-new Online team (just created by the app or create_team) has version:2 and players:[].
-  // Initialise the same 16 default bench slots GameViewModel builds on first open, so a club
-  // manager can name players with update_roster without opening the Game screen first.
+export type RosterP = P;
+export const defaultSlotName = (slotId: number) => `#${String(slotId).padStart(2, "0")} Player`;
+
+/**
+ * Read teams/{t}/roster/data for an edit: applies the game guard, and on a brand-new team (version 2,
+ * players []) builds the same 16 default bench slots GameViewModel creates on first open.
+ */
+export async function loadRosterForEdit(ctx: ToolContext, t: string) {
+  const cur = await ctx.fs.getDoc(`teams/${t}/roster/data`);
   const empty = !cur || !Array.isArray(cur.data.players) || !cur.data.players.length;
   const g = empty ? {} : cur.data;
   if (!empty) {
@@ -216,11 +238,42 @@ export async function updateRoster(ctx: WriteContext, t: string, changes: Player
     if (controller) throw new WriteRefused(`${String(g.controllerDisplayName || "An admin")} is running the game on their phone right now, so the lineup can't be changed from here. Change it in the app, or try again after the game is reset/finished (control is released automatically about a minute after their phone goes quiet).`);
     if (g.timerRunning === true) throw new WriteRefused("The match clock is running, so the lineup can't be changed from here. Pause or finish the game first.");
   }
-
   const players = (empty
-    ? Array.from({ length: 16 }, (_, i) => ({ slotId: i + 1, name: `#${String(i + 1).padStart(2, "0")} Player`, field: false, bench: true, goalie: false, inactive: false, counterSeconds: 0, fieldCell: 0 }))
+    ? Array.from({ length: 16 }, (_, i) => ({ slotId: i + 1, name: defaultSlotName(i + 1), field: false, bench: true, goalie: false, inactive: false, counterSeconds: 0, fieldCell: 0 }))
     : (g.players as any[]).map(p => ({ ...p, slotId: Number(p.slotId ?? 0), name: String(p.name ?? ""), field: p.field === true, bench: p.bench === true, goalie: p.goalie === true, inactive: p.inactive === true, fieldCell: Number(p.fieldCell ?? 0) }))
   ) as P[];
+  return { cur, empty, g: g as Record<string, unknown>, players };
+}
+
+/** Save the edited players with the seat's allowed keys (club seat: rosterKeysNoGame only). */
+export async function commitRoster(ctx: WriteContext, acc: TeamAccess, t: string, r: Awaited<ReturnType<typeof loadRosterForEdit>>, touched: Set<number>) {
+  const now = ts();
+  const clubSeat = acc.rosterMode === "club";
+  // Club admin with full control: the rules allow ONLY players/version/lastModified/lastModifiedUtc/
+  // updatedAt/lastActivityUtc (rosterKeysNoGame), so no editedVia provenance and no rotation queues here;
+  // the activity log records who changed what instead. Team admins keep the full app-shaped write.
+  const data: Record<string, unknown> = clubSeat
+    ? { players: r.players, lastModifiedUtc: now, lastModified: now }
+    : { players: r.players, lastModifiedUtc: now, lastModified: now, editedVia: via(ctx), editedViaAtUtc: now };
+  if (r.empty) data.version = 2;
+  // Rotation "next on/off" queues hold slotIds; drop moved players (0 = empty slot, as the app does).
+  if (!clubSeat) for (const q of ["nextFieldSlotIds", "nextBenchSlotIds"]) {
+    const arr = Array.isArray(r.g[q]) ? (r.g[q] as unknown[]).map(Number) : null;
+    if (arr && arr.some(id => touched.has(id))) data[q] = arr.map(id => touched.has(id) ? 0 : id);
+  }
+  await conflictWrap(ctx.fs.patchDoc(`teams/${t}/roster/data`, data, r.cur?.updateTime ? { updateTime: r.cur.updateTime } : { exists: false }));
+  await touchActivity(ctx, t);
+  return now;
+}
+
+export const shapeRosterPlayer = (p: P) => ({ slotId: p.slotId, name: p.name, status: statusOf(p), ...(p.field ? { cell: p.fieldCell } : {}), ...(p.playerId ? { clubPlayerId: String(p.playerId) } : {}) });
+
+export async function updateRoster(ctx: WriteContext, t: string, changes: PlayerChange[]) {
+  gateWrite(ctx);
+  const acc = await requireRosterEdit(ctx, t);
+  if (!Array.isArray(changes) || changes.length === 0 || changes.length > 16) throw new WriteRefused("Give 1 to 16 changes.");
+  const r = await loadRosterForEdit(ctx, t);
+  const players = r.players;
   const touched = new Set<number>();
   const log: string[] = [];
   for (const c of changes) {
@@ -228,6 +281,10 @@ export async function updateRoster(ctx: WriteContext, t: string, changes: Player
     if (c.newName !== undefined) {
       const n = clean(c.newName).trim();
       if (!n || n.length > 40) throw new WriteRefused("newName must be 1 to 40 characters.");
+      // Andrew, 7 Dec 2026 (Q10): a slot linked to a club player takes its name from the club player
+      // record. Renaming the slot here would make the two disagree, so refuse and point at the record.
+      const linked = String(p.playerId ?? "").trim();
+      if (n !== p.name && linked) throw new WriteRefused(`Slot #${p.slotId} ("${p.name}") is linked to a club player (clubPlayerId ${linked}), so its name comes from the club player record. Change the name with update_club_player (club owners, club admins and coaches), or unlink the slot first with set_team_roster_from_club_players (clear). Nothing was saved.`);
       if (n !== p.name) { log.push(`renamed "${p.name}" to "${n}"`); p.name = n; }
     }
     const status: PlayerStatus | undefined = c.status ?? (c.cell !== undefined ? "field" : undefined);
@@ -256,25 +313,8 @@ export async function updateRoster(ctx: WriteContext, t: string, changes: Player
     touched.add(p.slotId);
     log.push(`${p.name}: ${before} -> ${statusOf(p)}${p.field ? ` (cell ${p.fieldCell})` : ""}`);
   }
-
-  const now = ts();
-  const clubSeat = acc.rosterMode === "club";
-  // Club admin with full control: the rules allow ONLY players/version/lastModified/lastModifiedUtc/
-  // updatedAt/lastActivityUtc (rosterKeysNoGame), so no editedVia provenance and no rotation queues here;
-  // the activity log records who changed what instead. Team admins keep the full app-shaped write.
-  const data: Record<string, unknown> = clubSeat
-    ? { players, lastModifiedUtc: now, lastModified: now }
-    : { players, lastModifiedUtc: now, lastModified: now, editedVia: via(ctx), editedViaAtUtc: now };
-  if (empty) data.version = 2;
-  // Rotation "next on/off" queues hold slotIds; drop moved players (0 = empty slot, as the app does).
-  if (!clubSeat) for (const q of ["nextFieldSlotIds", "nextBenchSlotIds"]) {
-    const arr = Array.isArray(g[q]) ? (g[q] as unknown[]).map(Number) : null;
-    if (arr && arr.some(id => touched.has(id))) data[q] = arr.map(id => touched.has(id) ? 0 : id);
-  }
-  await conflictWrap(ctx.fs.patchDoc(path, data, cur?.updateTime ? { updateTime: cur.updateTime } : { exists: false }));
-  await touchActivity(ctx, t);
-  const shape = (p: P) => ({ slotId: p.slotId, name: p.name, status: statusOf(p), ...(p.field ? { cell: p.fieldCell } : {}) });
-  return withActivity({ teamId: t, updated: "roster", access: acc.access, changes: log, players: players.map(shape), lastModifiedUtc: now.iso },
+  const now = await commitRoster(ctx, acc, t, r, touched);
+  return withActivity({ teamId: t, updated: "roster", access: acc.access, changes: log, players: players.map(shapeRosterPlayer), lastModifiedUtc: now.iso },
     { teamId: t, clubId: acc.clubId || undefined, access: acc.access, summary: log.length ? log : ["roster saved (no changes)"] });
 }
 

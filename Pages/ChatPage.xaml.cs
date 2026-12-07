@@ -532,6 +532,12 @@ public partial class ChatPage : ContentPage
 		nameLabel.SetBinding(Label.TextProperty, nameof(ChatMessage.SenderName));
 		nameLabel.SetBinding(Label.IsVisibleProperty, new Binding(nameof(ChatMessage.IsMine), converter: new InvertBoolConverter()));
 
+		// Club announcement label (club Owner / Club Admin post to several team chats; AI phase 2).
+		var announceLabel = new Label { FontSize = 11, FontFamily = "InterSemiBold", IsVisible = false };
+		announceLabel.SetPv(Label.TextColorProperty, PitchVolt.Primary);
+		announceLabel.SetBinding(Label.TextProperty, nameof(ChatMessage.AnnouncementLabel));
+		announceLabel.SetBinding(Label.IsVisibleProperty, nameof(ChatMessage.IsClubAnnouncement));
+
 		var replyQuote = new Border
 		{
 			StrokeThickness = 0,
@@ -649,6 +655,7 @@ public partial class ChatPage : ContentPage
 		metaRow.Add(timeLabel, 1);
 
 		var bubbleStack = new VerticalStackLayout { Spacing = 2 };
+		bubbleStack.Children.Add(announceLabel);
 		bubbleStack.Children.Add(nameLabel);
 		bubbleStack.Children.Add(replyQuote);
 		bubbleStack.Children.Add(imageBorder);
@@ -729,8 +736,8 @@ public partial class ChatPage : ContentPage
 	{
 		// Mine = primary container; others = surface with outline.
 		border.SetPv(VisualElement.BackgroundColorProperty, msg.IsMine ? PitchVolt.PrimaryContainer : PitchVolt.Surface);
-		border.StrokeThickness = msg.IsMine ? 0 : 1;
-		border.SetPv(Border.StrokeProperty, PitchVolt.Outline);
+		border.StrokeThickness = msg.IsClubAnnouncement ? 1.5 : msg.IsMine ? 0 : 1;
+		border.SetPv(Border.StrokeProperty, msg.IsClubAnnouncement ? PitchVolt.Primary : PitchVolt.Outline);
 		column.HorizontalOptions = msg.IsMine ? LayoutOptions.End : LayoutOptions.Start;
 		reactionsRow.HorizontalOptions = msg.IsMine ? LayoutOptions.End : LayoutOptions.Start;
 
