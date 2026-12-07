@@ -9,6 +9,7 @@ Goal: let a user's own AI assistant (ChatGPT, Claude, Grok, Copilot, ...) read T
 | 2 | MCP OAuth 2.1 (DCR, PKCE, link-code sign-in, refresh grants, revocation), tightened rules, Cloud Run script, app "Connect AI assistant" page | Done on `feature/mcp-api`; rules live 2026-11-10; server live 2026-11-11 (see Deployment) |
 | 3 | Write tools (chat, kit, duties, next match, roster/lineup), scope `turftimer.write` chosen by the user on the consent page | Done on `feature/mcp-api` (see Write tools) |
 | 3b | `create_club` and `create_team` (club-first spreadsheet workflow, or a standalone nickname team) | Done on `feature/mcp-create-team` |
+| P1 | **Role parity phase 1** (Dec 2026): one permission module (`src/permissions.ts`) mirroring the app's roles; club Owner / Club Admin read and Details edits across club teams; roster edits with club full control; `list_clubs`, `list_club_teams`, `list_team_members`; AI activity log (`mcp_audit`); no "via AI" chat tag (reversed 7 Dec); no team recovery codes for club teams; club-team create cap 60/day | Branch `feature/ai-role-parity-phase1` (see "Role parity" below) |
 | 4 | Season fixtures imported from a third-party site; change feed | Later (Andrew: no fixtures list yet) |
 
 ## Deployment (live)
@@ -115,7 +116,7 @@ All writes go to Firestore **as the signed-in user** (their Firebase ID token ov
 
 | Tool | Who | Args | Firestore write (app shape) |
 |---|---|---|---|
-| `post_chat_message` | any member | `teamId`, `text` (≤500 after trim), `replyToMessageId?` | POST `teams/{t}/messages` (auto id): `text`, `userId` = token uid, `senderName` = `members/{uid}.displayName` (≤40, "Someone" if blank), `timestamp` (timestampValue), `sentVia: "mcp:<client name>"`; reply adds `replyToMessageId`, `replyToText` (≤120) and `replyToSenderName` (≤40) copied from the real message. Creates trigger the usual `sendChatNotification` push. |
+| `post_chat_message` | any member | `teamId`, `text` (≤500 after trim), `replyToMessageId?` | POST `teams/{t}/messages` (auto id): `text`, `userId` = token uid, `senderName` = `members/{uid}.displayName` (≤40, "Someone" if blank), `timestamp` (timestampValue) — no `sentVia` field (Andrew, 7 Dec 2026: posts look like the user's own); reply adds `replyToMessageId`, `replyToText` (≤120) and `replyToSenderName` (≤40) copied from the real message. Creates trigger the usual `sendChatNotification` push. |
 | `update_kit` | admin | `teamId`, any of `arrive`, `warmUp`, `game`, `departure`, `nonPlaying`, `specialEvent` (≤1000; `""` clears) | `teams/{t}/details/kit`: given fields + `lastModifiedUtc` (timestamp), `updatedByUid`, `editedVia`, `editedViaAtUtc` |
 | `update_duties` | admin | `teamId`, any of `officer`, `canteen`, `groundsSetup`, `groundsPackup`, `other` | `teams/{t}/details/duties`: same pattern |
 | `update_next_fixture` | admin | `teamId`, any of `matchDate` (YYYY-MM-DD), `matchTime`/`arriveTime` (HH:mm -> stored `HH:mm:ss` like .NET `TimeSpan`), `locationName` (≤120), `latitude`/`longitude` (decimal strings), `mapsLink` (https) | `teams/{t}/details/location`: given fields + `schemaVersion: 1`, `lastModifiedUtc`, `updatedByUid`, `updatedByDisplayName`, `editedVia`, `editedViaAtUtc` (a new doc gets every field, empty strings) |
@@ -129,8 +130,29 @@ All writes go to Firestore **as the signed-in user** (their Firebase ID token ov
 - **Game guard:** `update_roster` is refused while `controllerUid` is set (an admin's phone is running the game and saves every ~2 s) or `timerRunning` is true. The app's free co-admins and members apply the newer snapshot (newer `lastModifiedUtc`).
 - **Lost updates:** every write carries the `updateTime` it read (or `exists:false` for a new doc); if the app saved in between, Firestore rejects it and the tool says "changed at the same moment ... retry".
 - **Provenance:** `editedVia` stays after a later app save (the app's updateMask doesn't touch it), so "last edit was by an assistant" = `editedViaAtUtc == lastModifiedUtc`.
-- **Limits:** per uid per instance: writes 20 burst / 1 per 5 s; chat 5 burst / 1 per 30 s (`WRITE_RATE_*`, `CHAT_RATE_*`); **create_club + create_team together: 20 per UTC day** (`CREATE_DAILY_CAP`, in-memory per instance, same as the other write limits). Audit lines carry `write: true`, never message text or recovery codes.
-- **App caveats:** chat shows assistant posts as normal messages from the user (no badge yet; the app ignores `sentVia`). Members' phones that are already showing a live mirror don't redraw for a cell-only move (the app's `RosterLayoutChanged` ignores `fieldCell`) until the next real change or reopening the Game screen.
+- **Limits:** per uid per instance: writes 20 burst / 1 per 5 s; chat 5 burst / 1 per 30 s (`WRITE_RATE_*`, `CHAT_RATE_*`); **create_club + standalone create_team: 20 per UTC day** (`CREATE_DAILY_CAP`); **teams created under a club you Own or Admin: 60 per UTC day** (`CLUB_TEAM_DAILY_CAP`). All in-memory per instance, same as the other write limits. Audit lines carry `write: true`, never message text or recovery codes.
+- **App caveats:** chat shows assistant posts as normal messages from the user (no "via AI" tag; provenance is the server-only activity log). Members' phones that are already showing a live mirror don't redraw for a cell-only move (the app's `RosterLayoutChanged` ignores `fieldCell`) until the next real change or reopening the Game screen.
+
+## Role parity (phase 1, Dec 2026)
+
+The AI does what the signed-in user can do in the app, by role (to-do item 8 club admin design). Every tool asks `src/permissions.ts` (`resolveAccess`), which reads the caller's team member doc, the team metadata (`clubId`, `teamAdminCount`) and their club role (owner = club `metadata.createdBy`, else `clubs/{c}/members/{uid}.role`). The rules still decide every request (user's own ID token); this layer refuses what the app refuses even where the rules are looser.
+
+| Tool | Team member | Team admin (incl. coach) | Club Owner / Club Admin, full control (no other team admin) | Club Owner / Club Admin, team has another team admin |
+|---|---|---|---|---|
+| get_kit, get_duties, get_fixtures, get_roster, get_lineup, get_changes_since, list_team_members | yes | yes | yes | yes |
+| get_messages_since, post_chat_message | yes | yes | only if a team member | only if a team member |
+| update_kit, update_duties, update_next_fixture | no | yes | yes | yes |
+| update_roster (never while a game controller / clock runs) | no | yes | yes (players/version/lastModified keys only, as rules `rosterKeysNoGame`) | no |
+| list_club_teams | — | — | yes | yes |
+| create_team with clubId | — | — | yes (60/day) | yes (60/day) |
+
+`list_clubs` and `list_teams` work for everyone (own clubs / teams). Running a game, club admin invites, removing a team admin, deletes, member/role changes, club players, stats and reports stay out of the AI in phase 1. A nickname-team creator who is no longer a member gets nothing (the rules don't let them read Details either).
+
+Club teams created through the AI get **no Team Owner Recovery Code** (none returned, no `adminCodeHash` stored): the club Owner can always take a club team back in the app. Standalone teams and clubs still return their recovery code. Club member docs written by `create_club` now carry `uid` so `list_clubs` finds the club.
+
+**Activity log:** every write tool call (allowed or refused; not read-only-scope refusals) writes one document to `mcp_audit` with the Admin SDK (server-only, like the other `mcp_*` collections; no rules change): `at, uid, tool, client, ok, error, teamId, clubId, access` (the role used, e.g. "club admin, Details only (team has a team admin)"), `summary` lines, `changes` before/after for Details, `ids` of created things, `expiresAt` + `ttl` (400 days, `ACTIVITY_RETENTION_DAYS`). Never chat text, tokens, recovery or invite codes. Needs a Firestore TTL policy on `mcp_audit.ttl` (see deploy).
+
+**App:** chat posts from the AI look like the user's own messages. Andrew reversed the "via AI" tag on 7 December 2026. Provenance is the server-only activity log only.
 
 ## Safety
 - **Rate limits:** per uid on `/mcp` (60 burst, 1/s), per IP on `/mcp` and on OAuth endpoints (30 burst), per uid on `/link/code`. In-memory per instance (max 2 instances).
@@ -142,7 +164,7 @@ All writes go to Firestore **as the signed-in user** (their Firebase ID token ov
 ## Run and test
 ```
 cd mcp-server && npm ci && npm test       # unit tests: read + write tools (including create_club/create_team), scopes, full OAuth flow against fake Firestore
-npm run test:emulator                     # write + create tests on the Firestore emulator with the real firestore.rules (Java 21+, firestore-tests deps installed)
+npm run test:emulator                     # write + create tests AND the role matrix (test/roles.emulator.test.ts) on the Firestore emulator with the real firestore.rules (Java 21+, firestore-tests deps installed)
 cd firestore-tests && npm ci && npm test  # 28 rules + app-flow tests on the Firestore emulator (Java 21+)
 cp deploy/env.example deploy/env.local    # fill in, then: set -a; . deploy/env.local; set +a; npm run build && npm start
 ```

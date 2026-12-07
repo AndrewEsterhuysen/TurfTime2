@@ -12,6 +12,7 @@ import { DailyCap } from "../src/ratelimit.js";
 import { FirestoreUserClient } from "../src/firestore.js";
 import { fakeFirestore } from "./fakeFirestore.js";
 import { MemoryStore } from "../src/oauth/store.js";
+import { MemoryActivitySink, storeActivitySink } from "../src/activity.js";
 import { TokenSigner } from "../src/oauth/tokens.js";
 
 const P = (slotId: number, name: string, s: "field" | "goalie" | "bench" | "inactive", fieldCell = 0) =>
@@ -33,6 +34,7 @@ function seed() {
 const tokens: Record<string, string> = { "tok-admin": "admin", "tok-mem": "mem", "tok-out": "outsider" };
 let fake = fakeFirestore(seed(), tokens);
 let server: Server; let url: URL;
+const activity = new MemoryActivitySink();
 
 before(async () => {
   setAuditSink(() => {});
@@ -41,6 +43,7 @@ before(async () => {
     baseUrl: "http://127.0.0.1", store: new MemoryStore(), signer: new TokenSigner("x".repeat(32), "http://127.0.0.1", "http://127.0.0.1/mcp"),
     idTokens: { forUid: async u => `tok-${u}` },
     allowFirebaseIdTokens: true, allowFirebaseIdTokenWrites: true,
+    activity,
     verifyFirebase: async (t: string) => { if (!tokens[t]) throw new Error("bad"); return { uid: tokens[t] }; },
   });
   await new Promise<void>(r => { server = app.listen(0, () => r()); });
@@ -64,9 +67,8 @@ const preOf = (w: any) => w.body.writes[0].currentDocument;
 test("chat: a member posts in their own name with the app's message shape; sender comes from the token, not input", async () => {
   const { data } = await call("tok-mem", "post_chat_message", { teamId: "T1", text: "  Running 5 min late  ", senderName: "Coach Andy", userId: "admin" });
   const d = fake.docs[`teams/T1/messages/${data.messageId}`];
-  assert.deepEqual(Object.keys(d).sort(), ["senderName", "sentVia", "text", "timestamp", "userId"]);
+  assert.deepEqual(Object.keys(d).sort(), ["senderName", "text", "timestamp", "userId"]);
   assert.equal(d.userId, "mem"); assert.equal(d.senderName, "Mem"); assert.equal(d.text, "Running 5 min late");
-  assert.equal(d.sentVia, "mcp:dev token");
   assert.match(String(d.timestamp), /^\d{4}-\d\d-\d\dT/);
   assert.ok(writes()[0].body.fields.timestamp.timestampValue, "timestamp is a Firestore timestamp like the app's");
 });
@@ -333,9 +335,29 @@ test("create_club and create_team share the 20-per-day cap (per uid); another us
   setCreateCap(new DailyCap(2));
   assert.equal((await call("tok-admin", "create_club", { clubName: "A" })).err, null);
   assert.equal((await call("tok-admin", "create_team", { name: "B" })).err, null);
-  assert.match((await call("tok-admin", "create_team", { name: "C" })).err!, /already created 2 clubs or teams today/);
-  assert.match((await call("tok-admin", "create_club", { clubName: "D" })).err!, /already created 2 clubs or teams today/);
+  assert.match((await call("tok-admin", "create_team", { name: "C" })).err!, /already created 2 clubs or standalone teams today/);
+  assert.match((await call("tok-admin", "create_club", { clubName: "D" })).err!, /already created 2 clubs or standalone teams today/);
   const other = (await call("tok-mem", "create_team", { name: "Mems Team", displayName: "Mem Two" })).data;
   assert.equal(other.kind, "nickname");
   assert.equal(memberOf(other.teamId, "mem").uid, "mem");
+});
+
+
+test("activity log over MCP: writes (allowed and refused) are recorded with tool, role used and changes; reads are not", async () => {
+  activity.records.length = 0;
+  await call("tok-admin", "get_kit", { teamId: "T1" });
+  await call("tok-admin", "update_kit", { teamId: "T1", game: "Red socks" });
+  await call("tok-mem", "update_kit", { teamId: "T1", game: "x" });
+  assert.equal(activity.records.length, 2);
+  const [ok, refused] = activity.records;
+  assert.equal(ok.tool, "update_kit"); assert.equal(ok.ok, true); assert.equal(ok.uid, "admin"); assert.equal(ok.access, "team admin");
+  assert.deepEqual(ok.changes, { game: { before: "Shin pads", after: "Red socks" } });
+  assert.equal(refused.ok, false); assert.equal(refused.uid, "mem"); assert.match(refused.error!, /Only team admins/);
+});
+
+test("store activity sink writes mcp_audit records with a TTL expiry", async () => {
+  const store = new MemoryStore();
+  await storeActivitySink(store).record({ kind: "mcp_activity", at: "2026-12-06T11:00:00.000Z", uid: "u", tool: "update_kit", client: "Grok", ok: true });
+  const rows = await store.listBy("audit", "uid", "u");
+  assert.equal(rows.length, 1); assert.ok(rows[0].expiresAt! > Date.now() + 300 * 86_400_000);
 });

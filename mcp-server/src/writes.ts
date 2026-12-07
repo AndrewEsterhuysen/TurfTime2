@@ -6,14 +6,16 @@
  *
  * Shapes mirror the app exactly (Services/ChatService.cs, TeamDetailsDocService.cs,
  * MatchScheduleService.cs, CloudRosterService.cs). Extra provenance fields are ones the app ignores:
- *   chat:   sentVia = "mcp:<client name>"
+ *   chat:   no display marker (Andrew, 7 Dec 2026: no "via AI" tag). Provenance is the server-only activity log.
  *   others: editedVia = "mcp:<client name>", editedViaAtUtc (timestamp, equals lastModifiedUtc of that edit;
  *           a later app save leaves editedVia in place but moves lastModifiedUtc on, so compare the two)
  */
 import { FirestoreError, FsDoc, Ts, ts } from "./firestore.js";
 import { z } from "zod";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { AccessDenied, ToolContext, ToolRefused, requireMember, makeWrap } from "./tools.js";
+import { ToolContext, ToolRefused, makeWrap } from "./tools.js";
+import { TeamAccess, requireChat, requireDetailsEdit, requireRosterEdit } from "./permissions.js";
+import { withActivity } from "./activity.js";
 import { RateLimiter } from "./ratelimit.js";
 import { createClub, createTeam } from "./creates.js";
 
@@ -37,15 +39,21 @@ export function gateWrite(ctx: WriteContext, chat = false) {
     throw new WriteRefused("Too many changes in a short time. Wait a minute and try again.");
 }
 
-async function requireAdmin(ctx: ToolContext, t: string): Promise<FsDoc> {
-  const m = await requireMember(ctx, t);
-  if (m.data.role !== "admin") throw new AccessDenied(`Only team admins can change this for team ${t}`);
-  return m;
-}
-const displayName = (m: FsDoc) => {
-  const n = String(m.data.displayName ?? "").trim();
+const displayName = (m: FsDoc | null) => {
+  const n = String(m?.data.displayName ?? "").trim();
   return (n || "Someone").slice(0, 40);
 };
+/** Name shown as "updated by": the team member name, else the club member name, else "Club admin". */
+async function editorName(ctx: ToolContext, a: TeamAccess): Promise<string> {
+  if (a.member) return displayName(a.member);
+  if (a.clubId) {
+    const cm = await ctx.fs.getDoc(`clubs/${a.clubId}/members/${ctx.uid}`).catch(() => null);
+    const n = String(cm?.data.displayName ?? "").trim();
+    if (n) return n.slice(0, 40);
+  }
+  return a.isClubOwner ? "Club owner" : "Club admin";
+}
+const show = (v: unknown) => JSON.stringify(typeof v === "string" && v.length > 80 ? v.slice(0, 80) + "…" : v ?? "");
 
 async function touchActivity(ctx: ToolContext, t: string) {
   // Same as CloudRosterService.TouchTeamLastActivityAsync: keeps cleanupDormantTeams away. Best effort.
@@ -65,12 +73,13 @@ export function conflictWrap<T>(p: Promise<T>): Promise<T> {
 // ---- Chat ----------------------------------------------------------------------------------------
 export async function postChatMessage(ctx: WriteContext, t: string, text: string, replyToMessageId?: string) {
   gateWrite(ctx, true);
-  const me = await requireMember(ctx, t);
+  const acc = await requireChat(ctx, t);
+  const me = acc.member!;
   const body = clean(text).trim();
   if (!body) throw new WriteRefused("Message is empty.");
   if (body.length > 500) throw new WriteRefused("Message is longer than 500 characters (the app's limit).");
   // Identity comes ONLY from the verified token + the member doc, never from tool input.
-  const msg: Record<string, unknown> = { text: body, userId: ctx.uid, senderName: displayName(me), timestamp: ts(), sentVia: via(ctx) };
+  const msg: Record<string, unknown> = { text: body, userId: ctx.uid, senderName: displayName(me), timestamp: ts() };
   if (replyToMessageId) {
     const orig = await ctx.fs.getDoc(`teams/${t}/messages/${replyToMessageId}`);
     if (!orig) throw new WriteRefused("The message being replied to was not found.");
@@ -79,7 +88,8 @@ export async function postChatMessage(ctx: WriteContext, t: string, text: string
     if (orig.data.senderName) msg.replyToSenderName = String(orig.data.senderName).slice(0, 40);
   }
   const d = await ctx.fs.createDoc(`teams/${t}/messages`, msg);
-  return { teamId: t, posted: true, messageId: d.id, senderName: msg.senderName, timestamp: (msg.timestamp as Ts).iso, sentVia: msg.sentVia };
+  return withActivity({ teamId: t, posted: true, messageId: d.id, senderName: msg.senderName, timestamp: (msg.timestamp as Ts).iso },
+    { teamId: t, clubId: acc.clubId || undefined, access: acc.access, ids: { messageId: d.id }, summary: [`posted a chat message (${body.length} characters)${replyToMessageId ? " as a reply" : ""}`] });
 }
 
 // ---- Kit / Duties (teams/{t}/details/kit|duties) -----------------------------------------------
@@ -88,7 +98,7 @@ export const DUTIES_FIELDS = ["officer", "canteen", "groundsSetup", "groundsPack
 
 async function updateDetails(ctx: WriteContext, t: string, doc: "kit" | "duties", allowed: readonly string[], input: Record<string, unknown>) {
   gateWrite(ctx);
-  await requireAdmin(ctx, t);
+  const acc = await requireDetailsEdit(ctx, t);
   const changes: Record<string, unknown> = {};
   for (const k of allowed) if (typeof input[k] === "string") {
     const v = clean(input[k] as string).trim();
@@ -101,7 +111,10 @@ async function updateDetails(ctx: WriteContext, t: string, doc: "kit" | "duties"
   const now = ts();
   const data = { ...changes, lastModifiedUtc: now, updatedByUid: ctx.uid, editedVia: via(ctx), editedViaAtUtc: now };
   await conflictWrap(ctx.fs.patchDoc(path, data, cur?.updateTime ? { updateTime: cur.updateTime } : { exists: false }));
-  return { teamId: t, updated: doc, fields: changes, lastModifiedUtc: now.iso };
+  const diff = Object.fromEntries(Object.entries(changes).map(([k, v]) => [k, { before: cur?.data[k] ?? null, after: v }]));
+  return withActivity({ teamId: t, updated: doc, fields: changes, lastModifiedUtc: now.iso },
+    { teamId: t, clubId: acc.clubId || undefined, access: acc.access, changes: diff,
+      summary: Object.entries(diff).map(([k, d]) => `${doc}.${k}: ${show(d.before)} -> ${show(d.after)}`) });
 }
 export const updateKit = (ctx: WriteContext, t: string, a: Record<string, unknown>) => updateDetails(ctx, t, "kit", KIT_FIELDS, a);
 export const updateDuties = (ctx: WriteContext, t: string, a: Record<string, unknown>) => updateDetails(ctx, t, "duties", DUTIES_FIELDS, a);
@@ -131,7 +144,7 @@ function normCoord(v: string, name: string, max: number): string {
 
 export async function updateNextFixture(ctx: WriteContext, t: string, a: Record<string, unknown>) {
   gateWrite(ctx);
-  const me = await requireAdmin(ctx, t);
+  const acc = await requireDetailsEdit(ctx, t);
   const changes: Record<string, string> = {};
   for (const k of LOCATION_FIELDS) {
     if (typeof a[k] !== "string") continue;
@@ -150,10 +163,13 @@ export async function updateNextFixture(ctx: WriteContext, t: string, a: Record<
   const now = ts();
   // A new doc gets every field the app reads (empty strings), like MatchScheduleService's full upload.
   const base = cur ? {} : Object.fromEntries(LOCATION_FIELDS.map(k => [k, ""]));
-  const data = { ...base, ...changes, schemaVersion: 1, lastModifiedUtc: now, updatedByUid: ctx.uid, updatedByDisplayName: displayName(me), editedVia: via(ctx), editedViaAtUtc: now };
+  const data = { ...base, ...changes, schemaVersion: 1, lastModifiedUtc: now, updatedByUid: ctx.uid, updatedByDisplayName: await editorName(ctx, acc), editedVia: via(ctx), editedViaAtUtc: now };
   await conflictWrap(ctx.fs.patchDoc(path, data, cur?.updateTime ? { updateTime: cur.updateTime } : { exists: false }));
   const after = { ...(cur?.data ?? {}), ...base, ...changes };
-  return { teamId: t, updated: "next fixture", fixture: Object.fromEntries(LOCATION_FIELDS.map(k => [k, after[k] ?? ""])), lastModifiedUtc: now.iso };
+  const diff = Object.fromEntries(Object.entries(changes).map(([k, v]) => [k, { before: cur?.data[k] ?? null, after: v }]));
+  return withActivity({ teamId: t, updated: "next fixture", fixture: Object.fromEntries(LOCATION_FIELDS.map(k => [k, after[k] ?? ""])), lastModifiedUtc: now.iso },
+    { teamId: t, clubId: acc.clubId || undefined, access: acc.access, changes: diff,
+      summary: Object.entries(diff).map(([k, d]) => `nextMatch.${k}: ${show(d.before)} -> ${show(d.after)}`) });
 }
 
 // ---- Roster / lineup (teams/{t}/roster/data; mirrors GameViewModel.SetPlayerPosition/PlaceOrSwapOnFieldCell) ----
@@ -185,7 +201,7 @@ function findPlayer(players: P[], ref: string | number): P {
 
 export async function updateRoster(ctx: WriteContext, t: string, changes: PlayerChange[]) {
   gateWrite(ctx);
-  await requireAdmin(ctx, t);
+  const acc = await requireRosterEdit(ctx, t);
   if (!Array.isArray(changes) || changes.length === 0 || changes.length > 16) throw new WriteRefused("Give 1 to 16 changes.");
   const path = `teams/${t}/roster/data`;
   const cur = await ctx.fs.getDoc(path);
@@ -242,17 +258,24 @@ export async function updateRoster(ctx: WriteContext, t: string, changes: Player
   }
 
   const now = ts();
-  const data: Record<string, unknown> = { players, lastModifiedUtc: now, lastModified: now, editedVia: via(ctx), editedViaAtUtc: now };
+  const clubSeat = acc.rosterMode === "club";
+  // Club admin with full control: the rules allow ONLY players/version/lastModified/lastModifiedUtc/
+  // updatedAt/lastActivityUtc (rosterKeysNoGame), so no editedVia provenance and no rotation queues here;
+  // the activity log records who changed what instead. Team admins keep the full app-shaped write.
+  const data: Record<string, unknown> = clubSeat
+    ? { players, lastModifiedUtc: now, lastModified: now }
+    : { players, lastModifiedUtc: now, lastModified: now, editedVia: via(ctx), editedViaAtUtc: now };
   if (empty) data.version = 2;
   // Rotation "next on/off" queues hold slotIds; drop moved players (0 = empty slot, as the app does).
-  for (const q of ["nextFieldSlotIds", "nextBenchSlotIds"]) {
+  if (!clubSeat) for (const q of ["nextFieldSlotIds", "nextBenchSlotIds"]) {
     const arr = Array.isArray(g[q]) ? (g[q] as unknown[]).map(Number) : null;
     if (arr && arr.some(id => touched.has(id))) data[q] = arr.map(id => touched.has(id) ? 0 : id);
   }
   await conflictWrap(ctx.fs.patchDoc(path, data, cur?.updateTime ? { updateTime: cur.updateTime } : { exists: false }));
   await touchActivity(ctx, t);
   const shape = (p: P) => ({ slotId: p.slotId, name: p.name, status: statusOf(p), ...(p.field ? { cell: p.fieldCell } : {}) });
-  return { teamId: t, updated: "roster", changes: log, players: players.map(shape), lastModifiedUtc: now.iso };
+  return withActivity({ teamId: t, updated: "roster", access: acc.access, changes: log, players: players.map(shape), lastModifiedUtc: now.iso },
+    { teamId: t, clubId: acc.clubId || undefined, access: acc.access, summary: log.length ? log : ["roster saved (no changes)"] });
 }
 
 // ---- Registration --------------------------------------------------------------------------------
@@ -266,27 +289,27 @@ export function registerWriteTools(server: McpServer, ctx: WriteContext) {
   const note = " Needs a read-and-write connection (scope turftimer.write); Online (shared) teams only.";
   server.registerTool("post_chat_message", {
     title: "Post to team chat",
-    description: "Post a message to the team chat AS the signed-in user (their own name; any team member can post). Teammates get the usual push notification. Max 500 characters. Optionally reply to a message id from get_messages_since." + note,
+    description: "Post a message to the team chat AS the signed-in user (their own name; any team member can post; club admins only on teams they have joined). Posts appear under the user's own name, the same as a message typed in the app. Teammates get the usual push notification. Max 500 characters. Optionally reply to a message id from get_messages_since." + note,
     inputSchema: { teamId, text: z.string().min(1).max(2000), replyToMessageId: z.string().min(1).max(128).regex(/^[^/]+$/).optional() }, annotations: w,
   }, wrap("post_chat_message", a => postChatMessage(ctx, a.teamId, a.text, a.replyToMessageId), true));
   server.registerTool("update_kit", {
-    title: "Update kit (admin)",
-    description: "Team admins: change Details > Kit. Only the fields you pass change; pass \"\" to clear one." + note,
+    title: "Update kit (admin / club admin)",
+    description: "Team admins, and the Owner / Club Admins of the team's club: change Details > Kit. Only the fields you pass change; pass \"\" to clear one." + note,
     inputSchema: { teamId, arrive: str(1000).optional(), warmUp: str(1000).optional(), game: str(1000).optional(), departure: str(1000).optional(), nonPlaying: str(1000).optional(), specialEvent: str(1000).optional() }, annotations: wi,
   }, wrap("update_kit", a => updateKit(ctx, a.teamId, a), true));
   server.registerTool("update_duties", {
-    title: "Update duties (admin)",
-    description: "Team admins: change Details > Duties. Only the fields you pass change; pass \"\" to clear one." + note,
+    title: "Update duties (admin / club admin)",
+    description: "Team admins, and the Owner / Club Admins of the team's club: change Details > Duties. Only the fields you pass change; pass \"\" to clear one." + note,
     inputSchema: { teamId, officer: str(1000).optional(), canteen: str(1000).optional(), groundsSetup: str(1000).optional(), groundsPackup: str(1000).optional(), other: str(1000).optional() }, annotations: wi,
   }, wrap("update_duties", a => updateDuties(ctx, a.teamId, a), true));
   server.registerTool("update_next_fixture", {
-    title: "Update next match (admin)",
-    description: "Team admins: change the team's next match (the app stores only one). matchDate YYYY-MM-DD; matchTime/arriveTime 24-hour HH:mm; latitude/longitude decimal; mapsLink https URL. Only the fields you pass change; pass \"\" to clear one." + note,
+    title: "Update next match (admin / club admin)",
+    description: "Team admins, and the Owner / Club Admins of the team's club: change the team's next match (the app stores only one). matchDate YYYY-MM-DD; matchTime/arriveTime 24-hour HH:mm; latitude/longitude decimal; mapsLink https URL. Only the fields you pass change; pass \"\" to clear one." + note,
     inputSchema: { teamId, matchDate: str(10).optional(), matchTime: str(8).optional(), arriveTime: str(8).optional(), locationName: str(120).optional(), latitude: str(20).optional(), longitude: str(20).optional(), mapsLink: str(500).optional() }, annotations: wi,
   }, wrap("update_next_fixture", a => updateNextFixture(ctx, a.teamId, a), true));
   server.registerTool("update_roster", {
     title: "Edit roster / lineup (admin)",
-    description: "Team admins: rename players, set status (field, goalie, bench, inactive) and place players on the 4x4 pitch grid (cell 1-16, row by row from top left), applied together in one save. Follows the app's rules: a new goalie sends the old goalie to the bench; moving onto an occupied cell swaps with a field player or sends the occupant to the bench. Identify a player by name or by slot number (e.g. 4 or \"#4\"). Refused while an admin is running the game on their phone or the clock is running. On a brand-new team whose roster is still empty (just created, Game screen not opened), this initialises the app's 16 default bench slots (\"#01 Player\"…\"#16 Player\") and then applies your changes — use slot numbers 1-16 to name players. Or pass players to create_team." + note,
+    description: "Team admins (and club Owner / Club Admins while the team has no other team admin): rename players, set status (field, goalie, bench, inactive) and place players on the 4x4 pitch grid (cell 1-16, row by row from top left), applied together in one save. Follows the app's rules: a new goalie sends the old goalie to the bench; moving onto an occupied cell swaps with a field player or sends the occupant to the bench. Identify a player by name or by slot number (e.g. 4 or \"#4\"). Refused while an admin is running the game on their phone or the clock is running. On a brand-new team whose roster is still empty (just created, Game screen not opened), this initialises the app's 16 default bench slots (\"#01 Player\"…\"#16 Player\") and then applies your changes — use slot numbers 1-16 to name players. Or pass players to create_team." + note,
     inputSchema: { teamId, changes: z.array(z.object({
       player: z.union([z.string().min(1).max(60), z.number().int().min(1).max(99)]),
       newName: z.string().min(1).max(40).optional(),
@@ -296,12 +319,12 @@ export function registerWriteTools(server: McpServer, ctx: WriteContext) {
   }, wrap("update_roster", a => updateRoster(ctx, a.teamId, a.changes), true));
   server.registerTool("create_club", {
     title: "Create a club",
-    description: "Create a TurfTimer club with you as Owner (the same as Create Club in the app). Returns clubId and a Club Owner Recovery Code — save that code, it is not shown again. Spreadsheet workflow for a club manager: call create_club once, then create_team with this clubId (and the team name) for each team in the sheet, optionally passing players, or call update_roster afterwards. Needs a read-and-write connection. At most 20 clubs and teams combined per connection per day.",
+    description: "Create a TurfTimer club with you as Owner (the same as Create Club in the app). Returns clubId and a Club Owner Recovery Code — save that code, it is not shown again. Spreadsheet workflow for a club manager: call create_club once, then create_team with this clubId (and the team name) for each team in the sheet, optionally passing players, or call update_roster afterwards. Needs a read-and-write connection. Limits per day: 20 clubs and standalone teams combined, plus 60 teams under clubs you Own or Admin.",
     inputSchema: { clubName: z.string().min(1).max(80), displayName: z.string().min(2).max(40).optional() }, annotations: w,
   }, wrap("create_club", a => createClub(ctx, a), true));
   server.registerTool("create_team", {
     title: "Create a team",
-    description: "Create an Online team with you as admin, identical to one made in the app. Pass clubId to add the team to a club you Own or Admin (create the club first with create_club). Omit clubId and pass name (the team's nickname) for a standalone team. Returns teamId, an invite code (for members to join) and a Team Owner Recovery Code — save that code, it is not shown again. Optional players (1-16 names) fills the roster in the same call (16 bench slots, named players first, the rest '#NN Player'); otherwise the roster is empty like the app and you can fill it with update_roster. Spreadsheet workflow: create_club, then create_team for each row, then players. Needs a read-and-write connection. At most 20 clubs and teams combined per connection per day.",
+    description: "Create an Online team with you as admin, identical to one made in the app. Pass clubId to add the team to a club you Own or Admin (create the club first with create_club). Omit clubId and pass name (the team's nickname) for a standalone team. Returns teamId and an invite code (for members to join). A standalone team also returns a Team Owner Recovery Code (save it, it is not shown again); a club team does not (the club Owner can always take it back). Optional players (1-16 names) fills the roster in the same call (16 bench slots, named players first, the rest '#NN Player'); otherwise the roster is empty like the app and you can fill it with update_roster. Spreadsheet workflow: create_club, then create_team for each row, then players. Needs a read-and-write connection. Limits per day: 20 clubs and standalone teams combined, plus 60 teams under clubs you Own or Admin.",
     inputSchema: {
       name: z.string().min(1).max(80).describe("Team nickname (standalone) or team name (when clubId is set)"),
       clubId: z.string().min(1).max(128).regex(/^[^/]+$/, "clubId must not contain '/'").optional(),

@@ -45,10 +45,10 @@ beforeEach(async () => {
     nextFieldSlotIds: [0], nextBenchSlotIds: [0], players: [P(1, "#01 Player", "goalie"), P(2, "Ava", "field", 1), P(4, "#04 Player", "bench")] });
 });
 
-test("emulator+real rules: member posts chat (app shape + sentVia) and teammates' rules-read works", { skip }, async () => {
+test("emulator+real rules: member posts chat (app shape, no sentVia) and teammates' rules-read works", { skip }, async () => {
   const r = await postChatMessage(ctx("mem"), "T1", "hello team");
   const f = await get(`teams/T1/messages/${r.messageId}`);
-  assert.equal(f.userId.stringValue, "mem"); assert.equal(f.senderName.stringValue, "Mem"); assert.ok(f.timestamp.timestampValue); assert.equal(f.sentVia.stringValue, "mcp:Grok");
+  assert.equal(f.userId.stringValue, "mem"); assert.equal(f.senderName.stringValue, "Mem"); assert.ok(f.timestamp.timestampValue); assert.equal("sentVia" in f, false);
 });
 
 test("emulator+real rules: rules themselves block chat impersonation and non-member writes", { skip }, async () => {
@@ -114,7 +114,7 @@ test("emulator+real rules: create_club and create_team (nickname and under the c
   assert.equal("adminCodeHash" in nmeta, false);
   assert.equal("inviteCode" in nmeta, false);
   const nsec = await get(`teams/${nick.teamId}/secrets/info`);
-  assert.equal(nsec.adminCodeHash.stringValue, hashAdminCode(nick.ownerRecoveryCode));
+  assert.equal(nsec.adminCodeHash.stringValue, hashAdminCode(nick.ownerRecoveryCode!));
   assert.equal(nsec.inviteCode.stringValue, nick.inviteCode);
   assert.equal("clubId" in nmeta, false);
   const nmem = await get(`teams/${nick.teamId}/members/admin`);

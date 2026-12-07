@@ -598,7 +598,7 @@ public static class HelpHtml
         """;
 
     private const string Ai = """
-        <p>Assistants can read your teams, next match, kit, duties, roster, lineup and chat. With <strong>Allow read and write</strong> they can also post chat as you and (team admins only) update Kit, Duties, the next match and the roster / lineup. Shared teams only — Local teams are not reachable.</p>
+        <p>Assistants can read your teams, next match, kit, duties, roster, lineup and chat. With <strong>Allow read and write</strong> they can also post chat as you and do what your role allows in the app: team admins and club admins update Kit, Duties and the next match; team admins, and club admins on teams with no other team admin, update the roster / lineup; club admins can create club teams. Assistants never run a game. Shared teams only — Local teams are not reachable.</p>
         <ul>
             <li>In your assistant, add a <strong>custom MCP connector</strong> with URL <code>https://turftimer-mcp-co6qd7jw6q-ts.a.run.app/mcp</code> (no API key needed).</li>
             <li>Connect it. A <strong>Connect TurfTimer</strong> page opens and asks for a code.</li>
