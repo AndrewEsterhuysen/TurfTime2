@@ -383,6 +383,29 @@ if (File.Exists(chatSrc))
     try { Directory.Delete(dir, true); } catch { }
 }
 
+// --- Club announcements (AI phase 2): kind + clubName parsed, label shown ---
+{
+    var annJson = """
+    {"name":"projects/p/databases/(default)/documents/teams/t/messages/a1","fields":{
+      "text":{"stringValue":"No games this weekend"},"userId":{"stringValue":"cadm"},"senderName":{"stringValue":"Cass"},
+      "timestamp":{"timestampValue":"2026-12-07T01:00:00Z"},"kind":{"stringValue":"club_announcement"},"clubId":{"stringValue":"c1"},"clubName":{"stringValue":"Cape Crusaders"}}}
+    """;
+    var ann = ChatMessageParser.FromRestDocumentJson(annJson, "parent");
+    Check(ann.IsClubAnnouncement, "club announcement kind is parsed");
+    Check(ann.AnnouncementLabel == "Club announcement · Cape Crusaders", $"announcement label, got '{ann.AnnouncementLabel}'");
+    Check(ann.SenderName == "Cass" && !ann.IsMine && ann.Text == "No games this weekend", "announcement keeps sender and text");
+    var plainJson = """
+    {"name":"projects/p/databases/(default)/documents/teams/t/messages/m1","fields":{
+      "text":{"stringValue":"hi"},"userId":{"stringValue":"parent"},"senderName":{"stringValue":"P"},"timestamp":{"timestampValue":"2026-12-07T01:00:00Z"}}}
+    """;
+    var plain = ChatMessageParser.FromRestDocumentJson(plainJson, "parent");
+    Check(!plain.IsClubAnnouncement && plain.AnnouncementLabel == "" && plain.Kind == "", "ordinary message has no announcement label");
+    Check(ChatMessageParser.AnnouncementLabel(null) == "Club announcement", "label without a club name");
+    Check(!ChatMessageParser.IsClubAnnouncement("chat") && ChatMessageParser.IsClubAnnouncement(" club_announcement "), "kind check");
+    var created = ChatMessageParser.BuildCreateFields("hi", "u", "U", DateTimeOffset.UtcNow);
+    Check(!created.ContainsKey("kind"), "app chat never writes kind (members can't post announcements)");
+}
+
 Console.WriteLine(fails == 0 ? "ALL PASS" : $"{fails} FAILED");
 return fails;
 

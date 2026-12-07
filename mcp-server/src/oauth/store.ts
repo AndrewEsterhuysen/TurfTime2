@@ -2,7 +2,7 @@
  * Server-only OAuth state. Firestore collections mcp_<kind> (rules: read/write false; Admin SDK only).
  * MemoryStore is used by tests and local dev.
  */
-export type Kind = "clients" | "auth_requests" | "auth_codes" | "grants" | "link_codes" | "audit";
+export type Kind = "clients" | "auth_requests" | "auth_codes" | "grants" | "link_codes" | "audit" | "plans";
 export type Rec = Record<string, any> & { expiresAt?: number };
 
 export interface Store {

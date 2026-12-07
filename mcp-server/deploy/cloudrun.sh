@@ -42,7 +42,7 @@ fi
 deploy "${PUBLIC_BASE_URL:-$URL}"
 
 # 4) Firestore TTL policies (expired codes/grants and old AI activity records are deleted automatically)
-for c in mcp_auth_requests mcp_auth_codes mcp_link_codes mcp_grants mcp_audit; do
+for c in mcp_auth_requests mcp_auth_codes mcp_link_codes mcp_grants mcp_audit mcp_plans; do
   gcloud firestore fields ttls update ttl --collection-group "$c" --enable-ttl --async >/dev/null || true
 done
 

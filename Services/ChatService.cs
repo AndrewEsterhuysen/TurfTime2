@@ -556,7 +556,9 @@ public sealed class ChatService : IChatService
                     ImagePath = imagePath,
                     ThumbPath = thumbPath,
                     ImageWidth = ReadInt(data, "imageWidth"),
-                    ImageHeight = ReadInt(data, "imageHeight")
+                    ImageHeight = ReadInt(data, "imageHeight"),
+                    Kind = ReadString(data, "kind"),
+                    ClubName = NullIfEmpty(ReadString(data, "clubName"))
                 });
             }
         }

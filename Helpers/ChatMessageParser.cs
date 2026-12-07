@@ -14,6 +14,19 @@ public static class ChatMessageParser
     /// Soft-deleted messages stay so the UI can show a placeholder.
     /// Image-only messages (empty caption) must not be skipped.
     /// </summary>
+    /// <summary>Firestore <c>kind</c> of a club announcement (rules: club Owner / Club Admin create only).</summary>
+    public const string ClubAnnouncementKind = "club_announcement";
+
+    public static bool IsClubAnnouncement(string? kind)
+        => string.Equals(kind?.Trim(), ClubAnnouncementKind, StringComparison.Ordinal);
+
+    /// <summary>Label shown above a club announcement: "Club announcement · {club}".</summary>
+    public static string AnnouncementLabel(string? clubName)
+    {
+        var club = (clubName ?? "").Trim();
+        return club.Length == 0 ? "Club announcement" : $"Club announcement · {club}";
+    }
+
     public static bool ShouldKeep(bool isDeleted, string? text, bool hasImage)
         => isDeleted || !string.IsNullOrWhiteSpace(text) || hasImage;
 
@@ -67,7 +80,9 @@ public static class ChatMessageParser
             ImagePath = imagePath,
             ThumbPath = thumbPath,
             ImageWidth = ReadRestInt(fields, "imageWidth"),
-            ImageHeight = ReadRestInt(fields, "imageHeight")
+            ImageHeight = ReadRestInt(fields, "imageHeight"),
+            Kind = ReadRestString(fields, "kind"),
+            ClubName = NullIfEmpty(ReadRestString(fields, "clubName"))
         };
     }
 

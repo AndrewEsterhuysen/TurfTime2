@@ -50,13 +50,15 @@ export interface TeamAccess {
   rosterMode: "team" | "club" | null;
   /** Plain label for the caller's access, for tool output and the activity log. */
   access: string;
+  /** teams/{t}/metadata/info as read (null if missing or unreadable). */
+  meta: Record<string, unknown> | null;
 }
 
 export class AccessDenied extends Error {}
 
 const role = (d: FsDoc | null) => String(d?.data.role ?? "").trim().toLowerCase();
 
-async function getOrNull(ctx: ToolContext, path: string): Promise<FsDoc | null> {
+export async function getOrNull(ctx: ToolContext, path: string): Promise<FsDoc | null> {
   try { return await ctx.fs.getDoc(path); }
   catch (e) { if (e instanceof FirestoreError && (e.status === 403 || e.status === 404)) return null; throw e; }
 }
@@ -107,7 +109,7 @@ export async function resolveAccess(ctx: ToolContext, teamId: string, clubCache?
   const clubFull = isClubAdmin && noOtherTeamAdmin;
   const isNicknameCreator = !!meta && !clubId && meta.data.createdBy === ctx.uid;
   const base = {
-    teamId, exists: !!meta || !!member, teamName: String(meta?.data.teamName ?? ""),
+    teamId, exists: !!meta || !!member, teamName: String(meta?.data.teamName ?? ""), meta: meta?.data ?? null,
     member, teamRole, clubId, clubName: String(meta?.data.clubName ?? club?.clubName ?? ""),
     clubRole: club?.role ?? null, isClubOwner: !!club?.isOwner, isClubAdmin,
     teamAdminCount: n, noOtherTeamAdmin, clubFull, isNicknameCreator,

@@ -154,6 +154,38 @@ Club teams created through the AI get **no Team Owner Recovery Code** (none retu
 
 **App:** chat posts from the AI look like the user's own messages. Andrew reversed the "via AI" tag on 7 December 2026. Provenance is the server-only activity log only.
 
+## Phase 2: club players, multi-team updates, club announcements (Dec 2026)
+
+Andrew refocused phase 2 on 7 December 2026. Bulk team creation was dropped (`create_team` stays one at a time). New tools (server 0.5.0):
+
+| Tool | club Owner / Club Admin | coach (team admin of a club team) | others |
+|---|---|---|---|
+| list_club_players (name, preferred name, full DOB, age group, status, teams) | yes | yes | no |
+| preview_club_player_import → apply_club_player_import (≤ 50 rows per batch) | yes | yes | no |
+| assign_club_players / unassign_club_players | teams with no other team admin | their own team(s) | no |
+| update_club_player: name, preferred name | yes | yes | no |
+| update_club_player: date of birth | yes | no | no |
+| set_team_roster_from_club_players (link / clear slots by playerId) | full control teams, never while a game runs | their team, never while a game runs | no |
+| update_team_settings (age group, season, team name; club teams) | teams with no other team admin | their team | no |
+| preview_multi_team_update → apply_multi_team_update (Kit, Duties or next match) | any club team (Details) | their team | team admins: their teams |
+| preview_club_announcement → apply_club_announcement | yes | no | no |
+
+Rules followed (PR #15 answers, `ClubPlayerService`, `ChangePlayerPage`): coaches add players and assign them to their own team; only club admins change dates of birth; archive, merge and delete stay in the app (no deletes through the AI). A full date of birth (YYYY-MM-DD) is required for every new player; preferred name, never jersey number. Age group = `U{age on 1 January + 1}`, born on 1 January counts as already that age; players may play up, never down; Open has no limit; a team needs an age group and season before players can be assigned. Coach access is recorded on the club membership (`coachTeamId`, plus `joinedViaTeamId` if the membership is new) exactly as the app's `GetAccessAsync` does; a read-only connection never writes it.
+
+**Import preview** (dry run) returns, per row: the computed age group, errors (missing / invalid / future DOB, same name and DOB twice in the batch), likely duplicates (the app's exact name guard from `ClubPlayerNames`, plus close spellings, swapped names, or a similar first name with the same surname and birth year ±1), and whether the row's team assignment is allowed (eligibility and who may assign). Default actions: `create`, `use_existing` (one exact match with the same DOB), `needs_decision` (any other match) or `error`. Apply takes the `previewToken` once, re-checks access, re-checks the exact-duplicate guard, and accepts per-row `decisions` (`create`, `use_existing` with a `playerId` from that row's candidates, `skip`). Up to 500 new players per user per day (`CLUB_PLAYER_DAILY_CAP`).
+
+**Preview tokens:** stored in `mcp_plans` (Admin SDK, server-only, deny-all in rules like every `mcp_*` collection), bound to the user and the preview kind, valid 30 minutes (`PLAN_TTL_MINUTES`), taken atomically on apply. The applied result is kept under `{token}_done` for the same time, so a retry returns it and writes nothing. Needs a Firestore TTL policy on `mcp_plans.ttl` (added to `deploy/cloudrun.sh`). An announcement preview holds the message text for up to 30 minutes; the activity log never does.
+
+**Multi-team updates:** choose teams with exactly one of `teamIds`, `clubId` (every team in a club you Own or Admin) or `allMyTeams`. Each team is checked with `permissions.ts` (`canEditDetails`). Apply writes a team only if its doc's `updateTime` still matches the preview, so a coach's later edit is never overwritten (listed as skipped).
+
+**Club announcements:** one text message (≤ 500 characters) to all or chosen team chats in the club, written as the club admin (`userId` = them, `senderName` = their club display name) with `kind: "club_announcement"`, `clubId`, `clubName`. The app shows a "Club announcement · {club}" label and a coloured outline. Post-only: club admins still can't read those chats, and can't edit or delete the message afterwards (a team admin can hide it). Members get the usual chat push (`sendChatNotification` is unchanged).
+
+**Linked roster slots:** `update_roster` refuses to rename a slot with a `playerId` and points to `update_club_player` (Andrew, Q10). Status and pitch moves still work. `set_team_roster_from_club_players` writes the club player's display name ("Name (Preferred)") into the slot, as `GameViewModel.LinkClubPlayer` does; `clear` unassigns the player from the team and resets the slot to "#NN Player", as the app's Clear button does.
+
+### Firestore rules change (in the PR, NOT deployed)
+
+`teams/{teamId}/messages` create gains a second path, `clubAnnouncementOk(teamId)`: the caller is Owner / Club Admin of the team's club (`isClubAdminOfTeam`), keys only `text, userId, senderName, timestamp, kind, clubId, clubName`, `kind == 'club_announcement'`, own uid, text 1–500, `clubId` equal to the team's club, `clubName` ≤ 80, `senderName` ≤ 40, `timestamp` a timestamp. The member path now refuses `kind == 'club_announcement'`, so members can't forge the label. Read, update and delete rules are unchanged. Tests: `firestore-tests/test/club-announcements.test.mjs` (8) and the MCP emulator matrix (`test/phase2.emulator.test.ts`). Until these rules are deployed, `apply_club_announcement` reports "Permission denied by TurfTimer rules" per team and posts nothing.
+
 ## Safety
 - **Rate limits:** per uid on `/mcp` (60 burst, 1/s), per IP on `/mcp` and on OAuth endpoints (30 burst), per uid on `/link/code`. In-memory per instance (max 2 instances).
 - **Audit stub:** one JSON line per tool call (`kind: mcp_audit`, uid, tool, teamId, ok, count, ms); never tokens or message text.
@@ -164,7 +196,7 @@ Club teams created through the AI get **no Team Owner Recovery Code** (none retu
 ## Run and test
 ```
 cd mcp-server && npm ci && npm test       # unit tests: read + write tools (including create_club/create_team), scopes, full OAuth flow against fake Firestore
-npm run test:emulator                     # write + create tests AND the role matrix (test/roles.emulator.test.ts) on the Firestore emulator with the real firestore.rules (Java 21+, firestore-tests deps installed)
+npm run test:emulator                     # write + create tests, the phase 1 role matrix (test/roles.emulator.test.ts) and the phase 2 matrix (test/phase2.emulator.test.ts) on the Firestore emulator with the real firestore.rules (Java 21+, firestore-tests deps installed)
 cd firestore-tests && npm ci && npm test  # 28 rules + app-flow tests on the Firestore emulator (Java 21+)
 cp deploy/env.example deploy/env.local    # fill in, then: set -a; . deploy/env.local; set +a; npm run build && npm start
 ```

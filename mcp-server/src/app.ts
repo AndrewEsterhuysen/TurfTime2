@@ -9,6 +9,8 @@ import { oauthRouter } from "./oauth/router.js";
 import { Store } from "./oauth/store.js";
 import { TokenSigner, SCOPE_READ, SCOPE_WRITE, SCOPE_ALL, hasScope } from "./oauth/tokens.js";
 import { registerWriteTools } from "./writes.js";
+import { registerClubPlayerTools } from "./clubplayers.js";
+import { registerBulkTools } from "./bulk.js";
 import { IdTokenSource } from "./idtoken.js";
 import { ActivitySink, storeActivitySink } from "./activity.js";
 
@@ -81,10 +83,12 @@ export function createApp(o: AppOptions) {
     if (!who) return void res.status(401).set("WWW-Authenticate", challenge(', error="invalid_token"')).json({ error: "invalid_token" });
     if (!limiter.take(who.uid)) return void res.status(429).set("Retry-After", "5").json({ error: "rate_limited" });
 
-    const server = new McpServer({ name: "turftimer", version: "0.4.0" });
-    const ctx = { uid: who.uid, fs: new FirestoreUserClient(who.idToken, o.projectId, o.fetchImpl), canWrite: who.canWrite, clientName: who.clientName, activity };
+    const server = new McpServer({ name: "turftimer", version: "0.5.0" });
+    const ctx = { uid: who.uid, fs: new FirestoreUserClient(who.idToken, o.projectId, o.fetchImpl), canWrite: who.canWrite, clientName: who.clientName, activity, store: o.store };
     registerTools(server, ctx);
     registerWriteTools(server, ctx);
+    registerClubPlayerTools(server, ctx);
+    registerBulkTools(server, ctx);
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     res.on("close", () => { transport.close(); server.close(); });
     try {
