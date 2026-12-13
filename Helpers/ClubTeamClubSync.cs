@@ -53,7 +53,8 @@ public static class ClubTeamClubSync
             if (lookup is null) return false;
             Cache(teamId, lookup.ClubId, lookup.ClubName, lookup.Kind);
             // Paywall: piggyback on this one metadata read (no extra read or listener).
-            TeamOnlineAccessCache.Save(teamId, lookup.TrialEndsAtUtc, lookup.PaidUntilUtc, lookup.AccessUntilUtc);
+            TeamOnlineAccessCache.Save(teamId, lookup.TrialEndsAtUtc, lookup.PaidUntilUtc, lookup.AccessUntilUtc,
+                lookup.PaywallAnnounced, lookup.ClubInvite);
             return !string.IsNullOrWhiteSpace(lookup.ClubId);
         }
         catch (Exception ex)

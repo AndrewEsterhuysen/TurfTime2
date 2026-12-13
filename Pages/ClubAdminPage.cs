@@ -38,6 +38,8 @@ public sealed class ClubAdminPage : ContentPage
         refreshButton.Clicked += async (_, _) => await LoadClubsAsync();
         var createTeamButton = new Button { Text = "Create a team in this club" };
         createTeamButton.Clicked += OnCreateTeamClicked;
+        var inviteTeamButton = new Button { Text = "Invite a team into this club" };
+        inviteTeamButton.Clicked += OnInviteTeamClicked;
         var joinCodeButton = new Button { Text = "Team join code" };
         joinCodeButton.Clicked += OnTeamJoinCodeClicked;
         var inviteButton = new Button { Text = "Invite a club admin" };
@@ -58,6 +60,8 @@ public sealed class ClubAdminPage : ContentPage
         _clubSection.Children.Add(createTeamButton);
         _clubSection.Children.Add(Caption("Coaches of existing online teams can move their team into this club with the club's team join code."));
         _clubSection.Children.Add(joinCodeButton);
+        _clubSection.Children.Add(Caption("Or invite a standalone online team yourself. Its team admin gets the invite in their Team Admin Panel and chooses to accept or decline."));
+        _clubSection.Children.Add(inviteTeamButton);
         _clubSection.Children.Add(_teamsStack);
         _clubSection.Children.Add(_ownerSection);
 
@@ -279,6 +283,29 @@ public sealed class ClubAdminPage : ContentPage
             var r = await svc.RevokeInviteAsync(club.ClubId, result.Code);
             await DisplayAlert("Invite", r == "success" ? "Invite revoked." : r, "OK");
         }
+    }
+
+    /// <summary>Club Owner / Club Admin: invite a standalone team (by ID or invite code). The team admin must accept.</summary>
+    private async void OnInviteTeamClicked(object? sender, EventArgs e)
+    {
+        var club = SelectedClub;
+        var teams = Resolve<ICloudTeamService>();
+        if (club is null || teams is null) return;
+        var entry = await DisplayPromptAsync("Invite a team",
+            "Enter the team's ID or its invite code. The team's admin will see your invite and can accept or decline it.",
+            "Send invite", "Cancel", "Team ID or invite code", 40);
+        if (string.IsNullOrWhiteSpace(entry)) return;
+        SetBusy(true);
+        CloudClubJoinResult result;
+        try { result = await teams.InviteTeamToClubAsync(club.ClubId, entry.Trim()); }
+        finally { SetBusy(false); }
+        if (!result.IsInvited)
+        {
+            await DisplayAlert("Invite a team", string.IsNullOrWhiteSpace(result.Message) ? "Could not send the invite." : result.Message, "OK");
+            return;
+        }
+        await DisplayAlert("Invite a team",
+            $"Invite sent to {result.TeamName}. Its team admin can accept it in Team Admin Panel. It expires in 7 days.", "OK");
     }
 
     /// <summary>Paywall phase 1: show / share / rotate the club's team join code (club Owner or Club Admin).</summary>

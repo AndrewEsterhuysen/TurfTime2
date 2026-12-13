@@ -673,8 +673,7 @@ exports.cleanupDormantTeams = onSchedule(
                 // Paywall: a paused team can't be active, so its dormancy clock starts when its
                 // trial / paid access ends (server data is kept for a year after that).
                 const activityMs = await resolveLastActivityMs(db, teamId, doc);
-                const entitledMs = require('./entitlement').entitledUntilMs(meta) || 0;
-                const lastMs = Math.max(activityMs || 0, entitledMs);
+                const lastMs = require('./entitlement').dormancyReferenceMs(activityMs, meta);
                 if (lastMs > cutoffMs) continue;
 
                 dormant += 1;
@@ -803,6 +802,7 @@ async function readPaywallConfig(db) {
 function toTimestampUpdate(plan) {
     const update = {};
     for (const [k, ms] of Object.entries(plan.set)) update[k] = Timestamp.fromMillis(ms);
+    for (const [k, v] of Object.entries(plan.flags || {})) update[k] = v;
     for (const k of plan.clear) update[k] = FieldValue.delete();
     return update;
 }
@@ -824,7 +824,7 @@ exports.stampTeamEntitlement = onDocumentWritten('teams/{teamId}/metadata/info',
     const config = await readPaywallConfig(db);
     const createdMs = after.createTime ? after.createTime.toMillis() : Date.now();
     const plan = entitlement.planEntitlement(a, config, Date.now(), createdMs);
-    if (Object.keys(plan.set).length === 0 && plan.clear.length === 0) return;
+    if (Object.keys(plan.set).length === 0 && Object.keys(plan.flags).length === 0 && plan.clear.length === 0) return;
     try {
         await after.ref.update(toTimestampUpdate(plan));
     } catch (err) {
@@ -847,7 +847,7 @@ exports.applyPaywallConfig = onDocumentWritten(
         const ca = entitlement.normalizeConfig(a);
         paywallConfigCache = ca;
         paywallConfigCacheMs = Date.now();
-        if (cb.enforce === ca.enforce) return;
+        if (cb.enforce === ca.enforce && cb.announced === ca.announced) return;
         const db = getFirestore();
         const metas = await db.collectionGroup('metadata').get();
         let writer = db.bulkWriter();
@@ -860,12 +860,12 @@ exports.applyPaywallConfig = onDocumentWritten(
             const createdMs = doc.createTime ? doc.createTime.toMillis() : now;
             // Teams that predate the trial stamp get a full trial from now (nobody is cut off by surprise).
             const plan = entitlement.planEntitlement(doc.data(), ca, now, doc.get('trialEndsAt') ? createdMs : now);
-            if (Object.keys(plan.set).length === 0 && plan.clear.length === 0) continue;
+            if (Object.keys(plan.set).length === 0 && Object.keys(plan.flags).length === 0 && plan.clear.length === 0) continue;
             writer.update(doc.ref, toTimestampUpdate(plan));
             changed += 1;
         }
         await writer.close();
-        console.log('[applyPaywallConfig] enforce=' + ca.enforce + ' trialDays=' + ca.trialDays + ' teamsUpdated=' + changed);
+        console.log('[applyPaywallConfig] enforce=' + ca.enforce + ' announced=' + ca.announced + ' trialDays=' + ca.trialDays + ' teamsUpdated=' + changed);
     }
 );
 
@@ -879,6 +879,24 @@ function joinErrorToHttps(err) {
 exports.getClubJoinCode = onCall(async (request) => {
     try {
         return await clubJoin.getClubJoinCode(getFirestore(), request.auth && request.auth.uid, request.data, FieldValue);
+    } catch (err) {
+        throw joinErrorToHttps(err);
+    }
+});
+
+/** Club Owner / Club Admin: invite a standalone team (by team id or its invite code) into the club. */
+exports.inviteTeamToClub = onCall(async (request) => {
+    try {
+        return await clubJoin.inviteTeamToClub(getFirestore(), request.auth && request.auth.uid, request.data, FieldValue);
+    } catch (err) {
+        throw joinErrorToHttps(err);
+    }
+});
+
+/** Team Admin: accept (moves the team into the club) or decline a pending club invite. */
+exports.respondToClubInvite = onCall(async (request) => {
+    try {
+        return await clubJoin.respondToClubInvite(getFirestore(), request.auth && request.auth.uid, request.data, FieldValue);
     } catch (err) {
         throw joinErrorToHttps(err);
     }

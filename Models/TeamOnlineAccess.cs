@@ -11,7 +11,8 @@ namespace TurfTime2.Models;
 public sealed record TeamOnlineAccess(
     DateTimeOffset? TrialEndsAtUtc,
     DateTimeOffset? PaidUntilUtc,
-    DateTimeOffset? AccessUntilUtc)
+    DateTimeOffset? AccessUntilUtc,
+    bool Announced = false)
 {
     /// <summary>Admins get a heads-up this many days before online access ends.</summary>
     public const int HeadsUpDays = 30;
@@ -37,6 +38,8 @@ public sealed record TeamOnlineAccess(
     public string? AdminNote(DateTimeOffset nowUtc, TimeSpan? displayOffset = null)
     {
         if (IsPaused(nowUtc)) return PausedMessage;
+        // Hidden until the server flags the paywall as announced (config/paywall.announced).
+        if (!Announced) return null;
         if (PaidUntilUtc is { } paid && paid > nowUtc && (TrialEndsAtUtc is null || paid >= TrialEndsAtUtc))
             return $"Online access until {FormatDate(paid, displayOffset)}";
         if (TrialEndsAtUtc is { } trial && trial > nowUtc)
@@ -47,7 +50,7 @@ public sealed record TeamOnlineAccess(
     /// <summary>Heads-up for admins when enforced access ends within <see cref="HeadsUpDays"/>.</summary>
     public string? AdminHeadsUp(DateTimeOffset nowUtc, TimeSpan? displayOffset = null)
     {
-        if (AccessUntilUtc is not { } end || end <= nowUtc) return null;
+        if (!Announced || AccessUntilUtc is not { } end || end <= nowUtc) return null;
         var days = (int)Math.Ceiling((end - nowUtc).TotalDays);
         if (days > HeadsUpDays) return null;
         var when = days <= 1 ? "tomorrow" : $"in {days} days";
@@ -74,4 +77,11 @@ public sealed record TeamOnlineAccess(
             DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var v)
             ? v
             : null;
+}
+
+/// <summary>A pending invite from a club to a standalone team (server-written, team metadata clubInvite).</summary>
+public sealed record TeamClubInvite(string ClubId, string ClubName, DateTimeOffset? ExpiresAtUtc)
+{
+    public bool IsOpen(DateTimeOffset nowUtc) =>
+        !string.IsNullOrWhiteSpace(ClubId) && ExpiresAtUtc is { } e && e > nowUtc;
 }

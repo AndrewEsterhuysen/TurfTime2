@@ -119,5 +119,9 @@ Check(textHex.Count > 5 && !textHex.Any(IsPurple), "Help text/accent colours con
 var welcomeText = Regex.Matches(welcome, "(?:TextColor|Value)=\"(#[0-9A-Fa-f]{6,8})\"").Select(m => m.Groups[1].Value).ToList();
 Check(welcomeText.Count > 5 && !welcomeText.Any(IsPurple), "Welcome colours contain no purple");
 
+foreach (var phrase in new[] { "Move a team into a club", "Team join code", "Invite a team into this club", "Accept and join club", "Move this team into a club", "Club invite" })
+    Check(light.Contains(phrase), "help mentions club join/invite: " + phrase);
+Check(!Regex.IsMatch(light, "paywall|free trial|subscription|paid", RegexOptions.IgnoreCase), "Help does not mention the paywall");
+
 Console.WriteLine(fails == 0 ? "ALL PASS" : $"{fails} FAILED");
 return fails;

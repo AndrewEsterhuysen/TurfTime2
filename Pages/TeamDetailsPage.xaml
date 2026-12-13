@@ -51,6 +51,13 @@
                             <Button Style="{StaticResource PvButtonSecondary}" x:Name="SaveTeamAgeButton" Text="Save age group" Clicked="OnSaveTeamAgeClicked"/>
                         </VerticalStackLayout>
 
+                        <VerticalStackLayout x:Name="ClubInviteSection" IsVisible="False" Spacing="8">
+                            <Label Style="{StaticResource PvBodyStrong}" Text="Club invite"/>
+                            <Label Style="{StaticResource PvCaption}" x:Name="ClubInviteLabel"/>
+                            <Button Style="{StaticResource PvButtonSecondary}" x:Name="ClubInviteAcceptButton" Text="Accept and join club" Clicked="OnClubInviteAcceptClicked"/>
+                            <Button Style="{StaticResource PvButtonSecondary}" x:Name="ClubInviteDeclineButton" Text="Decline" Clicked="OnClubInviteDeclineClicked"/>
+                        </VerticalStackLayout>
+
                         <VerticalStackLayout x:Name="JoinClubSection" IsVisible="False" Spacing="8">
                             <Label Style="{StaticResource PvBodyStrong}" Text="Move this team into a club"/>
                             <Label Style="{StaticResource PvCaption}" Text="Ask the club Owner or a Club Admin for the club's team join code. Your members, players, chat, history and stats stay, and you stay team Admin. This can't be undone."/>

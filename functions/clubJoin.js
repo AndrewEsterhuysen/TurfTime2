@@ -83,6 +83,152 @@ async function getClubJoinCode(db, uid, data, FieldValue) {
     throw new JoinError('internal', 'Could not create a join code. Try again.');
 }
 
+const INVITE_DAYS = 7;
+
+/**
+ * Moves a standalone team into a club (shared by the join-code flow and accepting an invite).
+ * Keeps members, roster, chat, sessions, stats and the team's own trial/paidUntil. The caller (a team
+ * Admin) stays team Admin and becomes a club member with coachTeamId = this team.
+ */
+async function moveTeamIntoClub(db, { uid, teamId, clubId, clubName, teamName, memberSnap, FieldValue, action }) {
+    const metaRef = db.doc('teams/' + teamId + '/metadata/info');
+    const invites = await db.collection('invite_codes').where('teamId', '==', teamId).get();
+    const clubMemberRef = db.doc('clubs/' + clubId + '/members/' + uid);
+    const publicRef = db.doc('teams/' + teamId + '/public/invite');
+
+    await db.runTransaction(async (tx) => {
+        const m = await tx.get(metaRef);
+        if (!m.exists) throw new JoinError('not-found', 'Team not found.');
+        if (String(m.get('clubId') || '')) throw new JoinError('failed-precondition', 'This team is already in a club.');
+        const cm = await tx.get(clubMemberRef);
+        const pub = await tx.get(publicRef);
+        tx.update(metaRef, {
+            clubId,
+            clubName,
+            kind: 'clubbed',
+            joinedClubAt: FieldValue.serverTimestamp(),
+            joinedClubBy: uid,
+            clubInvite: FieldValue.delete(),
+        });
+        invites.forEach((d) => tx.set(d.ref, { clubId, clubName }, { merge: true }));
+        if (pub.exists) tx.set(publicRef, { clubId, clubName }, { merge: true });
+        if (!cm.exists) {
+            tx.set(clubMemberRef, {
+                uid,
+                role: 'member',
+                coachTeamId: teamId,
+                joinedViaTeamId: teamId,
+                displayName: String(memberSnap.get('displayName') || ''),
+                addedAt: FieldValue.serverTimestamp(),
+            });
+        } else if (!String(cm.get('coachTeamId') || '')) {
+            tx.set(clubMemberRef, { coachTeamId: teamId }, { merge: true });
+        }
+        tx.set(db.collection('clubs/' + clubId + '/auditLog').doc(), {
+            action: action || 'team_joined_club',
+            actorUid: uid,
+            teamId,
+            teamName,
+            at: FieldValue.serverTimestamp(),
+        });
+    });
+}
+
+/** A team id, or one of its invite codes, to a team that exists. */
+async function resolveTeam(db, ref) {
+    const raw = String(ref || '').trim();
+    if (!raw) throw new JoinError('invalid-argument', 'Enter the team ID or its invite code.');
+    if (!raw.includes('/')) {
+        const byId = await db.doc('teams/' + raw + '/metadata/info').get();
+        if (byId.exists) return { teamId: raw, meta: byId };
+    }
+    const upper = raw.toUpperCase();
+    for (const key of [upper, normalizeCode(upper)]) {
+        if (!key) continue;
+        const inv = await db.collection('invite_codes').doc(key).get();
+        const teamId = inv.exists ? String(inv.get('teamId') || '') : '';
+        if (teamId) {
+            const meta = await db.doc('teams/' + teamId + '/metadata/info').get();
+            if (meta.exists) return { teamId, meta };
+        }
+    }
+    throw new JoinError('not-found', 'No team found for that ID or invite code.');
+}
+
+/**
+ * Club Owner / Club Admin: invite a standalone online team into the club. The team's Admin has to
+ * accept (respondToClubInvite); nothing moves until then. One pending invite per team (a newer one
+ * replaces it); it expires after 7 days.
+ */
+async function inviteTeamToClub(db, uid, data, FieldValue, nowMs) {
+    if (!uid) throw new JoinError('unauthenticated', 'Sign in first.');
+    const clubId = String((data && data.clubId) || '').trim();
+    if (!clubId) throw new JoinError('invalid-argument', 'clubId is required.');
+    const cr = await clubRole(db, clubId, uid);
+    if (!cr.exists) throw new JoinError('not-found', 'Club not found.');
+    if (cr.role !== 'owner' && cr.role !== 'admin') {
+        throw new JoinError('permission-denied', 'Only the club Owner or a Club Admin can invite a team.');
+    }
+    const { teamId, meta } = await resolveTeam(db, data && data.team);
+    if (String(meta.get('clubId') || '')) throw new JoinError('failed-precondition', 'That team is already in a club.');
+    const teamName = String(meta.get('teamName') || teamId);
+    const { Timestamp } = require('firebase-admin/firestore');
+    const now = nowMs || Date.now();
+    await meta.ref.update({
+        clubInvite: {
+            clubId,
+            clubName: cr.clubName,
+            invitedAt: Timestamp.fromMillis(now),
+            expiresAt: Timestamp.fromMillis(now + INVITE_DAYS * 24 * 60 * 60 * 1000),
+        },
+    });
+    await db.collection('clubs/' + clubId + '/auditLog').add({
+        action: 'team_invited', actorUid: uid, teamId, teamName, at: FieldValue.serverTimestamp(),
+    });
+    return { status: 'invited', teamId, teamName, clubId, clubName: cr.clubName };
+}
+
+/**
+ * Team Admin: accept or decline the pending club invite. Accepting moves the team (same as the
+ * join-code flow); declining just clears the invite.
+ */
+async function respondToClubInvite(db, uid, data, FieldValue, nowMs) {
+    if (!uid) throw new JoinError('unauthenticated', 'Sign in first.');
+    const teamId = String((data && data.teamId) || '').trim();
+    if (!teamId) throw new JoinError('invalid-argument', 'teamId is required.');
+    const memberSnap = await db.doc('teams/' + teamId + '/members/' + uid).get();
+    if (!memberSnap.exists || String(memberSnap.get('role') || '').toLowerCase() !== 'admin') {
+        throw new JoinError('permission-denied', 'Only a team Admin of this team can answer a club invite.');
+    }
+    const metaRef = db.doc('teams/' + teamId + '/metadata/info');
+    const meta = await metaRef.get();
+    if (!meta.exists) throw new JoinError('not-found', 'Team not found.');
+    const invite = meta.get('clubInvite');
+    if (!invite || !invite.clubId) throw new JoinError('failed-precondition', 'There is no club invite for this team.');
+    if (!(data && data.accept === true)) {
+        await metaRef.update({ clubInvite: FieldValue.delete() });
+        return { status: 'declined', teamId, teamName: String(meta.get('teamName') || teamId), clubId: invite.clubId, clubName: String(invite.clubName || '') };
+    }
+    if (String(meta.get('clubId') || '')) {
+        await metaRef.update({ clubInvite: FieldValue.delete() });
+        throw new JoinError('failed-precondition', 'This team is already in a club.');
+    }
+    const expiresMs = invite.expiresAt && invite.expiresAt.toMillis ? invite.expiresAt.toMillis() : 0;
+    if (expiresMs <= (nowMs || Date.now())) {
+        await metaRef.update({ clubInvite: FieldValue.delete() });
+        throw new JoinError('failed-precondition', 'That invite has expired. Ask the club to send a new one.');
+    }
+    const clubMeta = await db.doc('clubs/' + invite.clubId + '/metadata/info').get();
+    if (!clubMeta.exists) {
+        await metaRef.update({ clubInvite: FieldValue.delete() });
+        throw new JoinError('not-found', 'That club no longer exists.');
+    }
+    const clubName = String(clubMeta.get('clubName') || '');
+    const teamName = String(meta.get('teamName') || teamId);
+    await moveTeamIntoClub(db, { uid, teamId, clubId: invite.clubId, clubName, teamName, memberSnap, FieldValue, action: 'team_joined_club_by_invite' });
+    return { status: 'success', teamId, teamName, clubId: invite.clubId, clubName };
+}
+
 /**
  * Team Admin: preview (confirm false) or move (confirm true) their standalone team into the club
  * named by a join code.
@@ -119,46 +265,9 @@ async function joinTeamToClub(db, uid, data, FieldValue) {
         return { status: 'preview', teamId, teamName, clubId, clubName };
     }
 
-    const invites = await db.collection('invite_codes').where('teamId', '==', teamId).get();
-    const clubMemberRef = db.doc('clubs/' + clubId + '/members/' + uid);
-    const publicRef = db.doc('teams/' + teamId + '/public/invite');
-
-    await db.runTransaction(async (tx) => {
-        const m = await tx.get(metaRef);
-        if (!m.exists) throw new JoinError('not-found', 'Team not found.');
-        if (String(m.get('clubId') || '')) throw new JoinError('failed-precondition', 'This team is already in a club.');
-        const cm = await tx.get(clubMemberRef);
-        const pub = await tx.get(publicRef);
-        tx.update(metaRef, {
-            clubId,
-            clubName,
-            kind: 'clubbed',
-            joinedClubAt: FieldValue.serverTimestamp(),
-            joinedClubBy: uid,
-        });
-        invites.forEach((d) => tx.set(d.ref, { clubId, clubName }, { merge: true }));
-        if (pub.exists) tx.set(publicRef, { clubId, clubName }, { merge: true });
-        if (!cm.exists) {
-            tx.set(clubMemberRef, {
-                uid,
-                role: 'member',
-                coachTeamId: teamId,
-                joinedViaTeamId: teamId,
-                displayName: String(memberSnap.get('displayName') || ''),
-                addedAt: FieldValue.serverTimestamp(),
-            });
-        } else if (!String(cm.get('coachTeamId') || '')) {
-            tx.set(clubMemberRef, { coachTeamId: teamId }, { merge: true });
-        }
-        tx.set(db.collection('clubs/' + clubId + '/auditLog').doc(), {
-            action: 'team_joined_club',
-            actorUid: uid,
-            teamId,
-            teamName,
-            at: FieldValue.serverTimestamp(),
-        });
-    });
+    await moveTeamIntoClub(db, { uid, teamId, clubId, clubName, teamName, memberSnap, FieldValue, action: 'team_joined_club' });
     return { status: 'success', teamId, teamName, clubId, clubName };
 }
 
-module.exports = { JoinError, normalizeCode, formatCode, randomCode, getClubJoinCode, joinTeamToClub, CODE_LEN };
+module.exports = { JoinError, normalizeCode, formatCode, randomCode, getClubJoinCode, joinTeamToClub,
+    inviteTeamToClub, respondToClubInvite, INVITE_DAYS, CODE_LEN };

@@ -9,10 +9,10 @@ const DAY = 86400000;
 const NOW = Date.UTC(2027, 2, 1);
 
 test('normalizeConfig defaults: switch off, 365-day trial; rejects bad trialDays', () => {
-  assert.deepEqual(e.normalizeConfig(null), { enforce: false, trialDays: 365 });
-  assert.deepEqual(e.normalizeConfig({ enforce: 'true', trialDays: 30 }), { enforce: false, trialDays: 30 });
-  assert.deepEqual(e.normalizeConfig({ enforce: true, trialDays: -1 }), { enforce: true, trialDays: 365 });
-  assert.deepEqual(e.normalizeConfig({ enforce: true, trialDays: 1.5 }), { enforce: true, trialDays: 365 });
+  assert.deepEqual(e.normalizeConfig(null), { enforce: false, announced: false, trialDays: 365 });
+  assert.deepEqual(e.normalizeConfig({ enforce: 'true', trialDays: 30 }), { enforce: false, announced: false, trialDays: 30 });
+  assert.deepEqual(e.normalizeConfig({ enforce: true, announced: true, trialDays: -1 }), { enforce: true, announced: true, trialDays: 365 });
+  assert.deepEqual(e.normalizeConfig({ enforce: true, trialDays: 1.5 }), { enforce: true, announced: false, trialDays: 365 });
 });
 
 test('new team gets onlineSince = created time and a trial of trialDays', () => {

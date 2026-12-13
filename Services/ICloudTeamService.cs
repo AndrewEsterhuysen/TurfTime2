@@ -178,6 +178,12 @@ public interface ICloudTeamService
     /// own online access stay; the caller stays team Admin.
     /// </summary>
     Task<CloudClubJoinResult> JoinTeamToClubAsync(string teamId, string code, bool confirm);
+
+    /// <summary>Club Owner / Club Admin: invite a standalone team (team ID or its invite code) into the club. The team's Admin must accept.</summary>
+    Task<CloudClubJoinResult> InviteTeamToClubAsync(string clubId, string teamIdOrInviteCode);
+
+    /// <summary>Team Admin: accept (moves the team into the club) or decline the pending club invite.</summary>
+    Task<CloudClubJoinResult> RespondToClubInviteAsync(string teamId, bool accept);
 }
 
 public sealed class CloudClubJoinCode
@@ -198,6 +204,8 @@ public sealed class CloudClubJoinResult
     public string ClubName { get; init; } = "";
     public string Message { get; init; } = "";
     public bool IsPreview => Status == "preview";
+    public bool IsInvited => Status == "invited";
+    public bool IsDeclined => Status == "declined";
     public bool IsSuccess => Status == "success";
 }
 
@@ -223,6 +231,10 @@ public sealed class CloudTeamLookup
     public DateTimeOffset? TrialEndsAtUtc { get; init; }
     public DateTimeOffset? PaidUntilUtc { get; init; }
     public DateTimeOffset? AccessUntilUtc { get; init; }
+    /// <summary>True when the server has announced the paywall (shows the trial note / heads-up).</summary>
+    public bool PaywallAnnounced { get; init; }
+    /// <summary>Pending invite from a club (standalone teams only).</summary>
+    public TurfTime2.Models.TeamClubInvite? ClubInvite { get; init; }
 }
 
 public sealed class CloudTeamJoinResult

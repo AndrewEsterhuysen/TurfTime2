@@ -70,9 +70,9 @@ const setAccess = (teamId, ts) => seed((db) => updateDoc(doc(db, 'teams/' + team
 
 // ── Server-only fields ───────────────────────────────────────────────────────────────
 test('clients cannot create team metadata with entitlement fields', async () => {
-  for (const f of ['trialEndsAt', 'paidUntil', 'accessUntil', 'onlineSince']) {
+  for (const f of ['trialEndsAt', 'paidUntil', 'accessUntil', 'onlineSince', 'paywallAnnounced', 'clubInvite', 'joinedClubAt']) {
     await assertFails(setDoc(doc(as('u1'), 'teams/new' + f + '/metadata/info'),
-      { teamName: 'X', createdBy: 'u1', teamAdminCount: 0, [f]: inDays(9999) }));
+      { teamName: 'X', createdBy: 'u1', teamAdminCount: 0, [f]: f === 'paywallAnnounced' ? true : inDays(9999) }));
   }
   await assertSucceeds(setDoc(doc(as('u1'), 'teams/newok/metadata/info'), { teamName: 'X', createdBy: 'u1', teamAdminCount: 0 }));
 });
@@ -84,6 +84,9 @@ test('team admin cannot change, add or remove entitlement fields; other edits st
   await assertFails(updateDoc(ref, { paidUntil: inDays(9999) }));
   await assertFails(updateDoc(ref, { accessUntil: inDays(9999) }));
   await assertFails(updateDoc(ref, { onlineSince: inDays(1) }));
+  await assertFails(updateDoc(ref, { paywallAnnounced: true }));
+  await assertFails(updateDoc(ref, { clubInvite: { clubId: C, clubName: 'FC', expiresAt: inDays(7) } }));
+  await assertFails(updateDoc(ref, { joinedClubBy: 'coach' }));
   await assertSucceeds(updateDoc(ref, { teamName: 'Renamed' }));
   await setAccess(T, inDays(10));
   await assertFails(setDoc(ref, { teamName: 'Solo', createdBy: 'coach', teamAdminCount: 1 })); // drops fields
@@ -248,4 +251,97 @@ test('planEntitlement stamps a trial on new teams and accessUntil only when enfo
   assert.equal(on.set.accessUntil, now + 10);
   const cleared = entitlement.planEntitlement({ trialEndsAt: Timestamp.fromMillis(now), accessUntil: Timestamp.fromMillis(now) }, {}, now, now);
   assert.deepEqual(cleared.clear, ['accessUntil']);
+});
+
+// ── Announced flag (server-written paywallAnnounced) ────────────────────────────────────
+test('announce flag: planEntitlement sets / clears paywallAnnounced; entitlementChanged sees it', () => {
+  const now = Date.UTC(2027, 0, 1);
+  const on = entitlement.planEntitlement({ trialEndsAt: Timestamp.fromMillis(now + 1) }, { announced: true }, now, now);
+  assert.deepEqual(on.flags, { paywallAnnounced: true });
+  const same = entitlement.planEntitlement({ trialEndsAt: Timestamp.fromMillis(now + 1), paywallAnnounced: true }, { announced: true }, now, now);
+  assert.deepEqual(same.flags, {});
+  const off = entitlement.planEntitlement({ trialEndsAt: Timestamp.fromMillis(now + 1), paywallAnnounced: true }, {}, now, now);
+  assert.deepEqual(off.clear, ['paywallAnnounced']);
+  assert.equal(entitlement.entitlementChanged({ paywallAnnounced: true }, {}), true);
+});
+
+test('dormancy: a lapsed team is kept 12 months from when its access ended', () => {
+  const DAY = 86400000;
+  const now = Date.UTC(2028, 0, 1);
+  const trialEnd = now - 100 * DAY;
+  const ref = entitlement.dormancyReferenceMs(now - 400 * DAY, { trialEndsAt: Timestamp.fromMillis(trialEnd) });
+  assert.equal(ref, trialEnd);
+  assert.ok(ref > now - 365 * DAY, 'not yet past the 365-day cutoff 100 days after access ended');
+  assert.ok(trialEnd + 365 * DAY > now);
+  const later = Date.UTC(2029, 0, 1);
+  assert.ok(entitlement.dormancyReferenceMs(0, { paidUntil: Timestamp.fromMillis(trialEnd) }) < later - 365 * DAY, 'deletable once 365 days have passed');
+  assert.equal(entitlement.dormancyReferenceMs(5, {}), 5);
+});
+
+// ── Club admin invites a team; team admin accepts or declines ───────────────────────────
+const readMeta = async (t) => (await adb.doc('teams/' + t + '/metadata/info').get()).data();
+
+test('invite: only club Owner / Club Admin can invite; accepts team id or invite code; one team at a time', async () => {
+  for (const uid of ['cmember', 'coach', 'stranger']) {
+    await assert.rejects(clubJoin.inviteTeamToClub(adb, uid, { clubId: C, team: T }, FieldValue), (e) => e.code === 'permission-denied');
+  }
+  await assert.rejects(clubJoin.inviteTeamToClub(adb, 'cadmin', { clubId: C, team: 'nope' }, FieldValue), (e) => e.code === 'not-found');
+  await assert.rejects(clubJoin.inviteTeamToClub(adb, 'cadmin', { clubId: C, team: CT }, FieldValue), (e) => e.code === 'failed-precondition');
+  const byId = await clubJoin.inviteTeamToClub(adb, 'cadmin', { clubId: C, team: T }, FieldValue);
+  assert.equal(byId.status, 'invited');
+  assert.equal((await readMeta(T)).clubInvite.clubId, C);
+  assert.equal((await readMeta(T)).clubId, undefined, 'nothing moves until the team accepts');
+  await adb.doc('teams/' + T + '/metadata/info').update({ clubInvite: FieldValue.delete() });
+  const byCode = await clubJoin.inviteTeamToClub(adb, 'cowner', { clubId: C, team: 'inv1' }, FieldValue);
+  assert.equal(byCode.teamId, T);
+});
+
+test('invite: only a team Admin of the invited team can accept or decline', async () => {
+  await clubJoin.inviteTeamToClub(adb, 'cadmin', { clubId: C, team: T }, FieldValue);
+  for (const uid of ['parent', 'cowner', 'cadmin', 'stranger']) {
+    await assert.rejects(clubJoin.respondToClubInvite(adb, uid, { teamId: T, accept: true }, FieldValue), (e) => e.code === 'permission-denied');
+  }
+  assert.ok((await readMeta(T)).clubInvite, 'still pending');
+});
+
+test('invite accepted: team moves into the club like the join-code flow; invite cleared', async () => {
+  await clubJoin.inviteTeamToClub(adb, 'cadmin', { clubId: C, team: T }, FieldValue);
+  const r = await clubJoin.respondToClubInvite(adb, 'coach', { teamId: T, accept: true }, FieldValue);
+  assert.equal(r.status, 'success');
+  const meta = await readMeta(T);
+  assert.equal(meta.clubId, C);
+  assert.equal(meta.kind, 'clubbed');
+  assert.equal(meta.clubInvite, undefined);
+  assert.ok(meta.trialEndsAt, 'trial kept');
+  assert.equal((await adb.doc('teams/' + T + '/members/coach').get()).get('role'), 'admin');
+  assert.equal((await adb.doc('clubs/' + C + '/members/coach').get()).get('coachTeamId'), T);
+  await assertSucceeds(getDoc(doc(as('cadmin'), 'teams/' + T + '/roster/data')));
+  await assertFails(getDoc(doc(as('cadmin'), 'teams/' + T + '/messages/m1')));
+  await assert.rejects(clubJoin.respondToClubInvite(adb, 'coach', { teamId: T, accept: true }, FieldValue), (e) => e.code === 'failed-precondition');
+});
+
+test('invite declined: nothing changes and the invite is gone', async () => {
+  await clubJoin.inviteTeamToClub(adb, 'cadmin', { clubId: C, team: T }, FieldValue);
+  const r = await clubJoin.respondToClubInvite(adb, 'coach', { teamId: T, accept: false }, FieldValue);
+  assert.equal(r.status, 'declined');
+  const meta = await readMeta(T);
+  assert.equal(meta.clubInvite, undefined);
+  assert.equal(meta.clubId, undefined);
+  await assert.rejects(clubJoin.respondToClubInvite(adb, 'coach', { teamId: T, accept: true }, FieldValue), (e) => e.code === 'failed-precondition');
+});
+
+test('invite expires after 7 days', async () => {
+  const t0 = Date.now() - 8 * 86400000;
+  await clubJoin.inviteTeamToClub(adb, 'cadmin', { clubId: C, team: T }, FieldValue, t0);
+  await assert.rejects(clubJoin.respondToClubInvite(adb, 'coach', { teamId: T, accept: true }, FieldValue),
+    (e) => e.code === 'failed-precondition' && /expired/.test(e.message));
+  assert.equal((await readMeta(T)).clubId, undefined);
+});
+
+test('join code move also clears a pending invite; clients cannot answer an invite by writing metadata', async () => {
+  await clubJoin.inviteTeamToClub(adb, 'cadmin', { clubId: C, team: T }, FieldValue);
+  await assertFails(updateDoc(doc(as('coach'), 'teams/' + T + '/metadata/info'), { clubInvite: null }));
+  const { code } = await clubJoin.getClubJoinCode(adb, 'cowner', { clubId: C }, FieldValue);
+  await clubJoin.joinTeamToClub(adb, 'coach', { teamId: T, code, confirm: true }, FieldValue);
+  assert.equal((await readMeta(T)).clubInvite, undefined);
 });

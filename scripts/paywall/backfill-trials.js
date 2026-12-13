@@ -2,7 +2,9 @@
 'use strict';
 /**
  * Paywall phase 1 launch backfill: give every existing online team a free trial that ends
- * trialDays (default 365) after the launch date. Never shortens a trial a team already has
+ * trialDays (default 365) after the launch date. Run it with --launch set to the date the paywall is
+ * ANNOUNCED to users (Andrew, 13 Dec 2026: existing teams get 12 months from the announcement, which
+ * may be the day it is run). Teams that go online after that get 12 months from their own onlineSince. Never shortens a trial a team already has
  * (uses the later of the two). Dry run unless --apply. Does NOT turn enforcement on.
  *
  *   node scripts/paywall/backfill-trials.js --project demo-turftimer --launch 2027-01-15

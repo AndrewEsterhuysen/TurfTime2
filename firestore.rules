@@ -156,7 +156,10 @@ service cloud.firestore {
     // the switch itself. A team whose accessUntil has passed is "paused": its cloud data is
     // kept but can't be read or written (deletes still work) until the server extends it.
     function entitlementKeys() {
-      return ['onlineSince', 'trialEndsAt', 'paidUntil', 'accessUntil'];
+      // paywallAnnounced: set by the server when config/paywall.announced is on (shows the trial note).
+      // clubInvite / joinedClub*: pending club invite and move stamps, written by the callables only.
+      return ['onlineSince', 'trialEndsAt', 'paidUntil', 'accessUntil', 'paywallAnnounced',
+              'clubInvite', 'joinedClubAt', 'joinedClubBy'];
     }
 
     function noEntitlementFields() {

@@ -36,7 +36,7 @@ function normalizeConfig(data) {
     const d = data || {};
     let trialDays = Number(d.trialDays);
     if (!Number.isInteger(trialDays) || trialDays < 0 || trialDays > 3650) trialDays = DEFAULT_TRIAL_DAYS;
-    return { enforce: d.enforce === true, trialDays };
+    return { enforce: d.enforce === true, announced: d.announced === true, trialDays };
 }
 
 function trialEndMs(onlineSinceMs, trialDays) {
@@ -62,6 +62,7 @@ function planEntitlement(meta, config, nowMs, createdMs) {
     const m = meta || {};
     const set = {};
     const clear = [];
+    const flags = {};
     let trialEnd = toMs(m.trialEndsAt);
     if (trialEnd == null) {
         const since = toMs(m.onlineSince) ?? createdMs ?? nowMs;
@@ -76,13 +77,29 @@ function planEntitlement(meta, config, nowMs, createdMs) {
     } else if (m.accessUntil !== undefined) {
         clear.push('accessUntil');
     }
-    return { set, clear };
+    // paywallAnnounced: lets the app show the trial note / heads-up without any extra read (it rides on
+    // the team metadata read the app already does). Turned on and off by config/paywall.announced.
+    if (cfg.announced) {
+        if (m.paywallAnnounced !== true) flags.paywallAnnounced = true;
+    } else if (m.paywallAnnounced !== undefined) {
+        clear.push('paywallAnnounced');
+    }
+    return { set, clear, flags };
 }
 
 function entitlementChanged(before, after) {
     const b = before || {};
     const a = after || {};
-    return ENTITLEMENT_FIELDS.some((f) => toMs(b[f]) !== toMs(a[f]));
+    return ENTITLEMENT_FIELDS.some((f) => toMs(b[f]) !== toMs(a[f])) || (b.paywallAnnounced === true) !== (a.paywallAnnounced === true);
+}
+
+/**
+ * Dormancy clock for cleanupDormantTeams: the later of last activity and the end of the team's
+ * entitled access (max of trialEndsAt, paidUntil). A lapsed team is therefore kept for the full
+ * dormancy window (365 days) counted from when its access ended, even if nobody opened it since.
+ */
+function dormancyReferenceMs(activityMs, meta) {
+    return Math.max(activityMs || 0, entitledUntilMs(meta) || 0);
 }
 
 /** Plain status for scripts / logs: local-equivalent states the app also shows. */
@@ -107,5 +124,6 @@ module.exports = {
     entitledUntilMs,
     planEntitlement,
     entitlementChanged,
+    dormancyReferenceMs,
     accessStatus,
 };

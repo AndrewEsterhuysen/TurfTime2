@@ -299,8 +299,60 @@ public partial class TeamDetailsPage : ContentPage
 		OnlineAccessHeadsUpLabel.IsVisible = !string.IsNullOrEmpty(headsUp);
 
 		var clubId = Preferences.Get($"{teamId}_club_id", string.Empty);
-		JoinClubSection.IsVisible = isShared && isTeamAdmin && string.IsNullOrWhiteSpace(clubId)
-			&& !access.IsPaused(now);
+		var standalone = isShared && isTeamAdmin && string.IsNullOrWhiteSpace(clubId) && !access.IsPaused(now);
+		JoinClubSection.IsVisible = standalone;
+		var invite = standalone ? TeamOnlineAccessCache.GetInvite(teamId) : null;
+		var showInvite = invite is not null && invite.IsOpen(now);
+		ClubInviteSection.IsVisible = showInvite;
+		if (showInvite)
+			ClubInviteLabel.Text = $"{(string.IsNullOrWhiteSpace(invite!.ClubName) ? "A club" : invite.ClubName)} has invited this team to join the club. " +
+				"If you accept, the club's Owner and Club Admins can see the team (not its chat) and edit its Details. Your members, players, chat, history and stats stay, and you stay team Admin. " +
+				$"Invite expires {TeamOnlineAccess.FormatDate(invite.ExpiresAtUtc!.Value)}.";
+	}
+
+	private async void OnClubInviteAcceptClicked(object sender, EventArgs e) => await AnswerClubInviteAsync(true);
+
+	private async void OnClubInviteDeclineClicked(object sender, EventArgs e) => await AnswerClubInviteAsync(false);
+
+	private async Task AnswerClubInviteAsync(bool accept)
+	{
+		var teamId = Preferences.Get(TEAM_ID_KEY, string.Empty);
+		if (string.IsNullOrWhiteSpace(teamId)) return;
+		var cloud = ResolveCloudTeam();
+		if (cloud is null)
+		{
+			await DisplayAlert("Club invite", "Cloud team service not available.", "OK");
+			return;
+		}
+		ClubInviteAcceptButton.IsEnabled = false;
+		ClubInviteDeclineButton.IsEnabled = false;
+		try
+		{
+			var result = await cloud.RespondToClubInviteAsync(teamId, accept);
+			if (result.IsDeclined)
+			{
+				TeamOnlineAccessCache.ClearInvite(teamId);
+				LoadCurrentTeam();
+				await DisplayAlert("Club invite", "Invite declined.", "OK");
+				return;
+			}
+			if (!result.IsSuccess)
+			{
+				await DisplayAlert("Club invite", string.IsNullOrWhiteSpace(result.Message) ? "Could not answer the invite." : result.Message, "OK");
+				return;
+			}
+			TeamOnlineAccessCache.ClearInvite(teamId);
+			CacheTeamClubPrefs(teamId, result.ClubId, result.ClubName, "clubbed");
+			await MaybeRegisterManagedClubForTeamAsync(teamId);
+			RefreshManagedClubPicker();
+			LoadCurrentTeam();
+			await DisplayAlert("Club invite", $"{result.TeamName} is now part of {result.ClubName}.", "OK");
+		}
+		finally
+		{
+			ClubInviteAcceptButton.IsEnabled = true;
+			ClubInviteDeclineButton.IsEnabled = true;
+		}
 	}
 
 	private void OnCurrentTeamAccessChanged(object? sender, EventArgs e)
