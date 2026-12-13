@@ -539,6 +539,8 @@ public sealed class NominationService : INominationService
 
         public async Task StartAsync()
         {
+            // Paywall: no listeners for a paused team (it works locally until renewed).
+            if (Helpers.TeamOnlineAccessCache.IsPaused(_teamId)) return;
             var session = await _svc.ReadSessionStateAsync(_teamId, _sessionId, default).ConfigureAwait(false);
             _endTime = session?.EndTime;
             _isAdmin = await _svc.IsViewerAdminAsync(_teamId, _uid, default).ConfigureAwait(false);

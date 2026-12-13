@@ -187,7 +187,8 @@ public sealed class MatchScheduleService : IMatchScheduleService
 
     public IDisposable? WatchSchedule(string teamId, Action<MatchSchedule> onUpdate)
     {
-        if (string.IsNullOrWhiteSpace(teamId) || IsLocalOnlyTeam(teamId))
+        if (string.IsNullOrWhiteSpace(teamId) || IsLocalOnlyTeam(teamId)
+            || Helpers.TeamOnlineAccessCache.IsPaused(teamId))
             return null;
 
         StopWatch();
