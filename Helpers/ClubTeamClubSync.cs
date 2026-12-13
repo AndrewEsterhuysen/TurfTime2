@@ -52,6 +52,8 @@ public static class ClubTeamClubSync
             var lookup = await teams.GetTeamLookupAsync(teamId).ConfigureAwait(false);
             if (lookup is null) return false;
             Cache(teamId, lookup.ClubId, lookup.ClubName, lookup.Kind);
+            // Paywall: piggyback on this one metadata read (no extra read or listener).
+            TeamOnlineAccessCache.Save(teamId, lookup.TrialEndsAtUtc, lookup.PaidUntilUtc, lookup.AccessUntilUtc);
             return !string.IsNullOrWhiteSpace(lookup.ClubId);
         }
         catch (Exception ex)

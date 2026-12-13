@@ -292,7 +292,8 @@ public sealed class CloudRosterService : ICloudRosterService
 
     public IDisposable? WatchRoster(string teamId, Action<RosterSnapshot> onUpdate)
     {
-        if (string.IsNullOrWhiteSpace(teamId) || IsLocalOnlyTeam(teamId))
+        if (string.IsNullOrWhiteSpace(teamId) || IsLocalOnlyTeam(teamId)
+            || Helpers.TeamOnlineAccessCache.IsPaused(teamId))
             return null;
 
         StopWatch();

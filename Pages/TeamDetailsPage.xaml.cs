@@ -35,6 +35,8 @@ public partial class TeamDetailsPage : ContentPage
 	{
 		base.OnAppearing();
 		DetailsPage.ApplyPageTeamTitle(this, "Team");
+		TeamOnlineAccessCache.CurrentTeamAccessChanged -= OnCurrentTeamAccessChanged;
+		TeamOnlineAccessCache.CurrentTeamAccessChanged += OnCurrentTeamAccessChanged;
 
 		var teamMode = Preferences.Get(TEAM_MODE_KEY, string.Empty);
 		var teamId = Preferences.Get(TEAM_ID_KEY, string.Empty);
@@ -199,6 +201,7 @@ public partial class TeamDetailsPage : ContentPage
 					? "\nYou: club admin · full control (no games)"
 					: "\nYou: club admin · view only, Details editable";
 			BindTeamAgeSection(isShared, isShared && (userRole == "admin" || clubFull));
+			BindOnlineAccess(isShared, isShared && (userRole == "admin" || clubFull), isShared && userRole == "admin");
 
 			DisplayNameSection.IsVisible = isShared && !clubAdminOnly;
 			if (isShared)
@@ -277,6 +280,79 @@ public partial class TeamDetailsPage : ContentPage
 		picker.Items.Clear();
 		foreach (var label in ClubAgeGroups.StandardLabels)
 			picker.Items.Add(label);
+	}
+
+	/// <summary>
+	/// Paywall phase 1: online access note (admins), paused message (everyone), and Join club
+	/// (team Admin of a standalone online team). Uses the cached metadata read; no extra reads.
+	/// </summary>
+	private void BindOnlineAccess(bool isShared, bool isAdmin, bool isTeamAdmin)
+	{
+		var teamId = Preferences.Get(TEAM_ID_KEY, string.Empty);
+		var access = isShared ? TeamOnlineAccessCache.Get(teamId) : TeamOnlineAccess.None;
+		var now = DateTimeOffset.UtcNow;
+		var note = isAdmin ? access.AdminNote(now) : access.MemberNote(now);
+		OnlineAccessLabel.Text = note ?? "";
+		OnlineAccessLabel.IsVisible = !string.IsNullOrEmpty(note);
+		var headsUp = isAdmin ? access.AdminHeadsUp(now) : null;
+		OnlineAccessHeadsUpLabel.Text = headsUp ?? "";
+		OnlineAccessHeadsUpLabel.IsVisible = !string.IsNullOrEmpty(headsUp);
+
+		var clubId = Preferences.Get($"{teamId}_club_id", string.Empty);
+		JoinClubSection.IsVisible = isShared && isTeamAdmin && string.IsNullOrWhiteSpace(clubId)
+			&& !access.IsPaused(now);
+	}
+
+	private void OnCurrentTeamAccessChanged(object? sender, EventArgs e)
+		=> MainThread.BeginInvokeOnMainThread(() => LoadCurrentTeam());
+
+	private async void OnJoinClubClicked(object sender, EventArgs e)
+	{
+		var teamId = Preferences.Get(TEAM_ID_KEY, string.Empty);
+		var code = JoinClubCodeEntry.Text?.Trim() ?? "";
+		if (string.IsNullOrWhiteSpace(teamId)) return;
+		if (string.IsNullOrWhiteSpace(code))
+		{
+			await DisplayAlert("Join club", "Enter the club's team join code.", "OK");
+			return;
+		}
+		var cloud = ResolveCloudTeam();
+		if (cloud is null)
+		{
+			await DisplayAlert("Join club", "Cloud team service not available.", "OK");
+			return;
+		}
+		JoinClubButton.IsEnabled = false;
+		try
+		{
+			var preview = await cloud.JoinTeamToClubAsync(teamId, code, confirm: false);
+			if (!preview.IsPreview)
+			{
+				await DisplayAlert("Join club", string.IsNullOrWhiteSpace(preview.Message) ? "Could not check that code." : preview.Message, "OK");
+				return;
+			}
+			var ok = await DisplayAlert("Join club",
+				$"Move {preview.TeamName} into {preview.ClubName}?\n\nThe club's Owner and Club Admins will be able to see the team (not its chat) and edit its Details. " +
+				"Your members, players, chat, history and stats stay, and you stay team Admin. This can't be undone.",
+				"Move team", "Cancel");
+			if (!ok) return;
+			var result = await cloud.JoinTeamToClubAsync(teamId, code, confirm: true);
+			if (!result.IsSuccess)
+			{
+				await DisplayAlert("Join club", string.IsNullOrWhiteSpace(result.Message) ? "Could not move the team." : result.Message, "OK");
+				return;
+			}
+			CacheTeamClubPrefs(teamId, result.ClubId, result.ClubName, "clubbed");
+			JoinClubCodeEntry.Text = "";
+			await MaybeRegisterManagedClubForTeamAsync(teamId);
+			RefreshManagedClubPicker();
+			LoadCurrentTeam();
+			await DisplayAlert("Join club", $"{result.TeamName} is now part of {result.ClubName}.", "OK");
+		}
+		finally
+		{
+			JoinClubButton.IsEnabled = true;
+		}
 	}
 
 	private void BindTeamAgeSection(bool isShared, bool isAdmin)

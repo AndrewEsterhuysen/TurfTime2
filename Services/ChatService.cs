@@ -48,6 +48,9 @@ public sealed class ChatService : IChatService
     {
         if (string.IsNullOrWhiteSpace(teamId) || teamId.StartsWith("local_", StringComparison.Ordinal))
             return null;
+        // Paywall: a paused team works locally; don't open a chat listener the rules would refuse.
+        if (TeamOnlineAccessCache.IsPaused(teamId))
+            return null;
 
         var uid = await _auth.EnsureSignedInAsync().ConfigureAwait(false);
         if (uid is null)

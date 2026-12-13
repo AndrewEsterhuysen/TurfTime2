@@ -670,7 +670,11 @@ exports.cleanupDormantTeams = onSchedule(
                     continue;
                 }
 
-                const lastMs = await resolveLastActivityMs(db, teamId, doc);
+                // Paywall: a paused team can't be active, so its dormancy clock starts when its
+                // trial / paid access ends (server data is kept for a year after that).
+                const activityMs = await resolveLastActivityMs(db, teamId, doc);
+                const entitledMs = require('./entitlement').entitledUntilMs(meta) || 0;
+                const lastMs = Math.max(activityMs || 0, entitledMs);
                 if (lastMs > cutoffMs) continue;
 
                 dormant += 1;
@@ -777,3 +781,115 @@ exports.deleteClubTeamTree = onDocumentDeleted('teams/{teamId}/metadata/info', a
     await db.recursiveDelete(teamRef);
     console.log(`[deleteClubTeamTree] deleted club team ${teamId} (club ${clubId})`);
 });
+
+
+// ── Paywall phase 1 (Andrew, Dec 2026) ─────────────────────────────────────────────────
+// See functions/entitlement.js. Ships with config/paywall.enforce OFF (missing doc = off).
+
+const entitlement = require('./entitlement');
+const clubJoin = require('./clubJoin');
+
+let paywallConfigCache = null;
+let paywallConfigCacheMs = 0;
+async function readPaywallConfig(db) {
+    // Small in-memory cache so busy metadata writes don't each read the config doc.
+    if (paywallConfigCache && Date.now() - paywallConfigCacheMs < 60 * 1000) return paywallConfigCache;
+    const snap = await db.doc('config/paywall').get();
+    paywallConfigCache = entitlement.normalizeConfig(snap.exists ? snap.data() : null);
+    paywallConfigCacheMs = Date.now();
+    return paywallConfigCache;
+}
+
+function toTimestampUpdate(plan) {
+    const update = {};
+    for (const [k, ms] of Object.entries(plan.set)) update[k] = Timestamp.fromMillis(ms);
+    for (const k of plan.clear) update[k] = FieldValue.delete();
+    return update;
+}
+
+/**
+ * Stamp the free trial when a team first goes online (metadata created), and keep accessUntil in
+ * step with trialEndsAt / paidUntil while enforcement is on. Ordinary metadata edits that don't touch
+ * entitlement fields return without any extra read.
+ */
+exports.stampTeamEntitlement = onDocumentWritten('teams/{teamId}/metadata/info', async (event) => {
+    const after = event.data && event.data.after;
+    if (!after || !after.exists) return;
+    const before = event.data.before;
+    const a = after.data() || {};
+    const b = before && before.exists ? before.data() || {} : null;
+    if (b && a.trialEndsAt !== undefined && !entitlement.entitlementChanged(b, a)) return;
+
+    const db = getFirestore();
+    const config = await readPaywallConfig(db);
+    const createdMs = after.createTime ? after.createTime.toMillis() : Date.now();
+    const plan = entitlement.planEntitlement(a, config, Date.now(), createdMs);
+    if (Object.keys(plan.set).length === 0 && plan.clear.length === 0) return;
+    try {
+        await after.ref.update(toTimestampUpdate(plan));
+    } catch (err) {
+        if (err && err.code === 5) return; // deleted meanwhile
+        throw err;
+    }
+});
+
+/**
+ * config/paywall written (Admin SDK / console only): when enforce or trialDays changes, add or remove
+ * accessUntil on every online team so the rules start / stop pausing lapsed teams. One pass over team
+ * metadata per switch flip; nothing runs on a schedule.
+ */
+exports.applyPaywallConfig = onDocumentWritten(
+    { document: 'config/paywall', timeoutSeconds: 540, memory: '512MiB' },
+    async (event) => {
+        const b = event.data && event.data.before && event.data.before.exists ? event.data.before.data() : null;
+        const a = event.data && event.data.after && event.data.after.exists ? event.data.after.data() : null;
+        const cb = entitlement.normalizeConfig(b);
+        const ca = entitlement.normalizeConfig(a);
+        paywallConfigCache = ca;
+        paywallConfigCacheMs = Date.now();
+        if (cb.enforce === ca.enforce) return;
+        const db = getFirestore();
+        const metas = await db.collectionGroup('metadata').get();
+        let writer = db.bulkWriter();
+        let changed = 0;
+        const now = Date.now();
+        for (const doc of metas.docs) {
+            if (doc.id !== 'info') continue;
+            const teamRef = doc.ref.parent.parent;
+            if (!teamRef || teamRef.parent.id !== 'teams') continue;
+            const createdMs = doc.createTime ? doc.createTime.toMillis() : now;
+            // Teams that predate the trial stamp get a full trial from now (nobody is cut off by surprise).
+            const plan = entitlement.planEntitlement(doc.data(), ca, now, doc.get('trialEndsAt') ? createdMs : now);
+            if (Object.keys(plan.set).length === 0 && plan.clear.length === 0) continue;
+            writer.update(doc.ref, toTimestampUpdate(plan));
+            changed += 1;
+        }
+        await writer.close();
+        console.log('[applyPaywallConfig] enforce=' + ca.enforce + ' trialDays=' + ca.trialDays + ' teamsUpdated=' + changed);
+    }
+);
+
+function joinErrorToHttps(err) {
+    if (err instanceof clubJoin.JoinError) return new HttpsError(err.code, err.message);
+    console.error('[clubJoin]', err);
+    return new HttpsError('internal', 'Something went wrong. Try again.');
+}
+
+/** Club Owner / Club Admin: get (or rotate with regenerate:true) the club's team join code. */
+exports.getClubJoinCode = onCall(async (request) => {
+    try {
+        return await clubJoin.getClubJoinCode(getFirestore(), request.auth && request.auth.uid, request.data, FieldValue);
+    } catch (err) {
+        throw joinErrorToHttps(err);
+    }
+});
+
+/** Team Admin: preview (confirm:false) or move (confirm:true) their standalone team into a club. */
+exports.joinTeamToClub = onCall(async (request) => {
+    try {
+        return await clubJoin.joinTeamToClub(getFirestore(), request.auth && request.auth.uid, request.data, FieldValue);
+    } catch (err) {
+        throw joinErrorToHttps(err);
+    }
+});
+

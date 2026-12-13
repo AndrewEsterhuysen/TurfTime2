@@ -26,6 +26,9 @@ rules_version = '2';
 //   teams/{teamId}/public/invite     (join reverse-lookup under team tree)
 //   invite_codes/{code}             (O(1) join lookup; may include clubId/clubName)
 //   activeControllers/{teamId}      (presence index for stale controller release)
+//   config/paywall                  (server-only paywall switch + trial length; Admin SDK only)
+//   club_join_codes/{code}          (server-only club join code index; Admin SDK only)
+//   clubs/{clubId}/private/{docId}  (server-only, e.g. current team join code)
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -141,6 +144,33 @@ service cloud.firestore {
 
     function clubIdUnchanged() {
       return resource.data.get('clubId', '') == request.resource.data.get('clubId', '');
+    }
+
+
+    // ── Paywall phase 1 (Andrew, Dec 2026) ─────────────────────────────────────
+    // Entitlement fields on teams/{t}/metadata/info are written only by Cloud Functions /
+    // admin scripts (Admin SDK): onlineSince, trialEndsAt, paidUntil, accessUntil.
+    // accessUntil exists only while config/paywall.enforce is true (the server stamps it on
+    // every team when the switch is turned on and removes it when turned off). So with the
+    // switch off these rules never block anyone, and they need no extra document read for
+    // the switch itself. A team whose accessUntil has passed is "paused": its cloud data is
+    // kept but can't be read or written (deletes still work) until the server extends it.
+    function entitlementKeys() {
+      return ['onlineSince', 'trialEndsAt', 'paidUntil', 'accessUntil'];
+    }
+
+    function noEntitlementFields() {
+      return !request.resource.data.keys().hasAny(entitlementKeys());
+    }
+
+    function entitlementUnchanged() {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(entitlementKeys());
+    }
+
+    function teamOnline(teamId) {
+      return !exists(teamMetaPath(teamId))
+        || !('accessUntil' in get(teamMetaPath(teamId)).data)
+        || get(teamMetaPath(teamId)).data.accessUntil > request.time;
     }
 
     function teamBelongsToClub(teamId, clubId) {
@@ -570,8 +600,9 @@ service cloud.firestore {
     // scanning every teams/*/roster/data each minute). Doc id = teamId.
     // Clients (admins) upsert/delete; Admin SDK in Cloud Functions also writes.
     match /activeControllers/{teamId} {
-      allow read: if isTeamMember(teamId);
-      allow create, update, delete: if isTeamAdmin(teamId);
+      allow read: if isTeamMember(teamId) && teamOnline(teamId);
+      allow create, update: if isTeamAdmin(teamId) && teamOnline(teamId);
+      allow delete: if isTeamAdmin(teamId);
     }
 
     // Team metadata — nickname: any signed-in may create without clubId.
@@ -581,6 +612,7 @@ service cloud.firestore {
     match /teams/{teamId}/metadata/info {
       allow read: if signedIn();
       allow create: if signedIn() && teamMetaHasNoSecrets()
+        && noEntitlementFields()
         && request.resource.data.get('teamAdminCount', 0) == 0
         && (
         !('clubId' in request.resource.data)
@@ -591,7 +623,7 @@ service cloud.firestore {
       // clubId is immutable after create (including by team admins). Club linkage
       // is set only at create, by a club owner/admin when the team is club-managed.
       allow update: if signedIn() && clubIdUnchanged() && teamMetaHasNoSecrets()
-        && teamAdminCountUnchanged() && (
+        && teamAdminCountUnchanged() && entitlementUnchanged() && (
         // Club-managed team: club Owner/Admins edit name, age group, season etc.
         (
           clubFullControl(teamId)
@@ -718,23 +750,24 @@ service cloud.firestore {
     // Members read and write (game control / controller requests are member PATCHes).
     // Team create writes members/{uid} before roster/data, so the creator is already a member.
     match /teams/{teamId}/roster/data {
-      allow read: if canReadTeamData(teamId);
-      allow create: if canReadTeam(teamId)
-        || (clubFullControl(teamId) && rosterKeysNoGame(request.resource.data.keys()));
-      allow update: if canReadTeam(teamId)
+      allow read: if canReadTeamData(teamId) && teamOnline(teamId);
+      allow create: if (canReadTeam(teamId)
+        || (clubFullControl(teamId) && rosterKeysNoGame(request.resource.data.keys())))
+        && teamOnline(teamId);
+      allow update: if (canReadTeam(teamId)
         || (
           clubFullControl(teamId)
           && rosterKeysNoGame(request.resource.data.diff(resource.data).affectedKeys())
           && resource.data.get('timerRunning', false) != true
-        );
+        )) && teamOnline(teamId);
       allow delete: if canReadTeam(teamId) || clubFullControl(teamId);
     }
 
     // Match schedule / Location (Details → Location)
     // Members read; admins write. Keep in sync with IMatchScheduleService.
     match /teams/{teamId}/details/location {
-      allow read: if isTeamMember(teamId) || isClubAdminOfTeam(teamId);
-      allow create, update: if isTeamAdmin(teamId) || isClubAdminOfTeam(teamId);
+      allow read: if (isTeamMember(teamId) || isClubAdminOfTeam(teamId)) && teamOnline(teamId);
+      allow create, update: if (isTeamAdmin(teamId) || isClubAdminOfTeam(teamId)) && teamOnline(teamId);
       allow delete: if isTeamAdmin(teamId) || isClubAdminOfTeam(teamId);
     }
 
@@ -742,8 +775,13 @@ service cloud.firestore {
     // Same access as Location: members read; admins write. Keep in sync with ITeamDetailsDocService.
     match /teams/{teamId}/details/{docId} {
       allow read: if docId in ['kit', 'duties', 'settings']
-        && (isTeamMember(teamId) || isClubAdminOfTeam(teamId));
-      allow create, update, delete: if (docId in ['kit', 'duties']
+        && (isTeamMember(teamId) || isClubAdminOfTeam(teamId))
+        && teamOnline(teamId);
+      allow create, update: if ((docId in ['kit', 'duties']
+          && (isTeamAdmin(teamId) || isClubAdminOfTeam(teamId)))
+        || (docId == 'settings' && (isTeamAdmin(teamId) || clubFullControl(teamId))))
+        && teamOnline(teamId);
+      allow delete: if (docId in ['kit', 'duties']
           && (isTeamAdmin(teamId) || isClubAdminOfTeam(teamId)))
         || (docId == 'settings' && (isTeamAdmin(teamId) || clubFullControl(teamId)));
     }
@@ -792,8 +830,8 @@ service cloud.firestore {
     }
 
     match /teams/{teamId}/messages/{messageId} {
-      allow read: if canReadTeam(teamId);
-      allow create: if (
+      allow read: if canReadTeam(teamId) && teamOnline(teamId);
+      allow create: if teamOnline(teamId) && ((
           isTeamMember(teamId)
           && request.resource.data.userId == request.auth.uid
           && request.resource.data.text is string
@@ -801,9 +839,9 @@ service cloud.firestore {
           && (request.resource.data.text.size() > 0 || hasChatImage(teamId))
           && request.resource.data.get('kind', '') != 'club_announcement'
         )
-        || clubAnnouncementOk(teamId);
+        || clubAnnouncementOk(teamId));
 
-      allow update: if isTeamMember(teamId) && (
+      allow update: if isTeamMember(teamId) && teamOnline(teamId) && (
         // Toggle reactions — only the reactions map may change
         (
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions'])
@@ -835,8 +873,8 @@ service cloud.firestore {
     // Delete: Admins, or the team owner during the DeleteTeamAsOwner cascade
     // (which removes members/* before sessions, so the owner is no longer an Admin).
     match /teams/{teamId}/sessions/{sessionId} {
-      allow read: if canReadTeamData(teamId);
-      allow create, update: if isTeamMember(teamId);
+      allow read: if canReadTeamData(teamId) && teamOnline(teamId);
+      allow create, update: if isTeamMember(teamId) && teamOnline(teamId);
       allow delete: if isTeamOwner(teamId) || isTeamAdmin(teamId) || clubFullControl(teamId);
     }
 
@@ -898,26 +936,28 @@ service cloud.firestore {
       // The live tally is Admin-only while voting is open (it could sway voters):
       // a member may read only their own vote until voting closes; Admins (and the
       // team owner, for the delete cascade) can read all; everyone can read all after close.
-      allow read: if canReadTeam(teamId) && (
+      allow read: if (canReadTeam(teamId) && (
           nominatorId == request.auth.uid
           || isTeamAdmin(teamId)
           || isTeamOwner(teamId)
           || !nominationsOpen(teamId, sessionId)
         )
-        || isClubAdminOfTeam(teamId);
+        || isClubAdminOfTeam(teamId)) && teamOnline(teamId);
 
       allow create: if isTeamMember(teamId)
         && nominatorId == request.auth.uid
         && nominationPayloadOk(nominatorId)
         && nominationsOpen(teamId, sessionId)
-        && teamNominationsEnabled(teamId);
+        && teamNominationsEnabled(teamId)
+        && teamOnline(teamId);
 
       allow update: if isTeamMember(teamId)
         && nominatorId == request.auth.uid
         && resource.data.nominatorId == request.auth.uid
         && nominationPayloadOk(nominatorId)
         && nominationsOpen(teamId, sessionId)
-        && teamNominationsEnabled(teamId);
+        && teamNominationsEnabled(teamId)
+        && teamOnline(teamId);
 
       // Members may withdraw while open; Admins may remove a vote at any time;
       // the team owner may delete during the DeleteTeamAsOwner cascade.
@@ -934,18 +974,19 @@ service cloud.firestore {
     // Admin-only close flag for a session's nominations. The team creator counts as an
     // Admin here (as in the app), even if their members doc role isn't 'admin'.
     match /teams/{teamId}/sessions/{sessionId}/nominationsMeta/{docId} {
-      allow read: if docId == 'status' && canReadTeamData(teamId);
+      allow read: if docId == 'status' && canReadTeamData(teamId) && teamOnline(teamId);
       allow create, update: if docId == 'status'
         && (isTeamAdmin(teamId) || (isTeamMember(teamId) && isTeamOwner(teamId)) || clubFullControl(teamId))
-        && request.resource.data.closed is bool;
+        && request.resource.data.closed is bool
+        && teamOnline(teamId);
       allow delete: if docId == 'status'
         && (isTeamAdmin(teamId) || isTeamOwner(teamId) || clubFullControl(teamId));
     }
 
     // Game logs
     match /teams/{teamId}/logs/{logId} {
-      allow read: if canReadTeamData(teamId);
-      allow create, update: if canReadTeam(teamId);
+      allow read: if canReadTeamData(teamId) && teamOnline(teamId);
+      allow create, update: if canReadTeam(teamId) && teamOnline(teamId);
       allow delete: if canReadTeam(teamId) || clubFullControl(teamId);
     }
 
@@ -956,6 +997,13 @@ service cloud.firestore {
     match /mcp_auth_requests/{id} { allow read, write: if false; }
     match /mcp_grants/{id} { allow read, write: if false; }
     match /mcp_link_codes/{id} { allow read, write: if false; }
+
+    // Paywall (phase 1): server-only switch / trial length, and the club team join codes.
+    // Admin SDK only. Clients get their own club's code from the getClubJoinCode callable
+    // and redeem one through joinTeamToClub; they never read or list these.
+    match /config/{docId} { allow read, write: if false; }
+    match /club_join_codes/{code} { allow read, write: if false; }
+    match /clubs/{clubId}/private/{docId} { allow read, write: if false; }
 
     // Legacy paths
     match /rosters/{userId}/{document=**} {
