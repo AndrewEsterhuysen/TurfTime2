@@ -27,6 +27,8 @@ rules_version = '2';
 //   invite_codes/{code}             (O(1) join lookup; may include clubId/clubName)
 //   activeControllers/{teamId}      (presence index for stale controller release)
 //   config/paywall                  (server-only paywall switch + trial length; Admin SDK only)
+//   config/developers               (server-only list of developer uids allowed to send broadcasts)
+//   broadcasts/{broadcastId}        (server-only broadcast records; the cards themselves are chat messages kind 'broadcast')
 //   club_join_codes/{code}          (server-only club join code index; Admin SDK only)
 //   clubs/{clubId}/private/{docId}  (server-only, e.g. current team join code)
 
@@ -840,7 +842,10 @@ service cloud.firestore {
           && request.resource.data.text is string
           && request.resource.data.text.size() <= 500
           && (request.resource.data.text.size() > 0 || hasChatImage(teamId))
-          && request.resource.data.get('kind', '') != 'club_announcement'
+          // Members write plain messages only: no kind (so no club_announcement or broadcast) and none of the
+          // broadcast card keys. Broadcasts are written by the server (Admin SDK), see docs/chat-broadcasts.md.
+          && request.resource.data.get('kind', '') == ''
+          && !request.resource.data.keys().hasAny(['senderType', 'broadcastId', 'title', 'body', 'link', 'linkLabel', 'expiresAt', 'sponsored', 'notify'])
         )
         || clubAnnouncementOk(teamId));
 
@@ -1005,6 +1010,9 @@ service cloud.firestore {
     // Admin SDK only. Clients get their own club's code from the getClubJoinCode callable
     // and redeem one through joinTeamToClub; they never read or list these.
     match /config/{docId} { allow read, write: if false; }
+
+    // Broadcast master records (who sent what to which teams, counts). Server only.
+    match /broadcasts/{broadcastId} { allow read, write: if false; }
     match /club_join_codes/{code} { allow read, write: if false; }
     match /clubs/{clubId}/private/{docId} { allow read, write: if false; }
 

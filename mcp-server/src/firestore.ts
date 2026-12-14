@@ -115,6 +115,27 @@ export class FirestoreUserClient {
     const res = await this.fetchImpl(`${this.base}:commit`, { method: "POST", headers: this.headers(), body: JSON.stringify({ writes: [write] }) });
     if (!res.ok) { const t = await res.text().catch(() => ""); throw new FirestoreError(res.status, `write ${path}: ${res.status}`, t); }
   }
+
+  /**
+   * Call a Firebase callable function (e.g. sendBroadcast) with the user's own ID token, so the function
+   * sees the same identity the rules do. Region us-central1 unless FUNCTIONS_BASE is set (tests).
+   */
+  async callFunction(name: string, data: unknown): Promise<any> {
+    const project = this.root.split("/")[1];
+    const base = process.env.FUNCTIONS_BASE ?? `https://us-central1-${project}.cloudfunctions.net`;
+    const res = await this.fetchImpl(`${base}/${encodeURIComponent(name)}`, { method: "POST", headers: this.headers(), body: JSON.stringify({ data }) });
+    let body: any = null;
+    try { body = await res.json(); } catch { /* not JSON */ }
+    if (!res.ok || body?.error) {
+      throw new CallableError(String(body?.error?.status ?? res.status), String(body?.error?.message ?? `function ${name}: ${res.status}`));
+    }
+    return body?.result;
+  }
+}
+
+/** A callable function refused or failed. code is the Firebase status (PERMISSION_DENIED, INVALID_ARGUMENT, ...) or the HTTP status. */
+export class CallableError extends Error {
+  constructor(public code: string, message: string) { super(message); }
 }
 
 function encPath(p: string) { return p.split("/").map(encodeURIComponent).join("/"); }

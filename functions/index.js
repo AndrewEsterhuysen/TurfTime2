@@ -8,6 +8,7 @@ const { setGlobalOptions } = require('firebase-functions/v2');
 setGlobalOptions({ runtime: 'nodejs22' });
 const { getFirestore, FieldValue, Timestamp } = require('firebase-admin/firestore');
 const { getMessaging } = require('firebase-admin/messaging');
+const broadcast = require('./broadcast');
 
 initializeApp();
 
@@ -85,6 +86,9 @@ exports.sendChatNotification = onDocumentCreated('teams/{teamId}/messages/{messa
             (message.senderName && String(message.senderName).trim()) ||
             (senderId ? String(senderId).substring(0, 8) : 'Someone');
         const textPreview = (message.text && String(message.text).trim()) || 'New message';
+        // Developer broadcast (docs/chat-broadcasts.md): optional push, shown as 'TurfTimer: <title>'.
+        const isBroadcast = message.kind === 'broadcast';
+        if (isBroadcast && message.notify === false) return null;
 
         console.log(`[sendChatNotification] New message in team ${teamId} from ${senderLabel} (id=${messageId})`);
 
@@ -142,8 +146,10 @@ exports.sendChatNotification = onDocumentCreated('teams/{teamId}/messages/{messa
             return null;
         }
 
-        const title = `💬 ${teamName}`;
-        const body = `${senderLabel}: ${textPreview}`.substring(0, 180);
+        const title = isBroadcast ? '📣 TurfTimer' : `💬 ${teamName}`;
+        const body = (isBroadcast
+            ? String(message.title || textPreview)
+            : `${senderLabel}: ${textPreview}`).substring(0, 180);
 
         // FCM multicast (max 500 tokens per call).
         //
@@ -911,3 +917,26 @@ exports.joinTeamToClub = onCall(async (request) => {
     }
 });
 
+
+/**
+ * Developer-only: send (or dry-run) a broadcast to all, chosen clubs or chosen teams (docs/chat-broadcasts.md).
+ * Allowed: custom claim developer=true, or the caller's uid listed in config/developers.uids (server-only doc).
+ * Defaults to a DRY RUN; pass dryRun:false to send. Writes one chat message per team (Admin SDK); clients cannot.
+ */
+exports.sendBroadcast = onCall({ timeoutSeconds: 300 }, async (request) => {
+    const db = getFirestore();
+    if (!request.auth) throw new HttpsError('unauthenticated', 'Sign in first.');
+    if (!(await broadcast.isDeveloper(db, request.auth))) {
+        throw new HttpsError('permission-denied', 'Only the TurfTimer developer can send broadcasts.');
+    }
+    try {
+        const b = broadcast.validateBroadcast(request.data, Date.now());
+        return await broadcast.sendBroadcast(db, b, {
+            Timestamp, FieldValue, dryRun: request.data?.dryRun !== false, sentBy: request.auth.uid,
+        });
+    } catch (err) {
+        if (err instanceof broadcast.BroadcastError) throw new HttpsError('invalid-argument', err.message);
+        console.error('[sendBroadcast]', err);
+        throw new HttpsError('internal', 'Broadcast failed.');
+    }
+});

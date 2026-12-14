@@ -11,6 +11,7 @@ import { TokenSigner, SCOPE_READ, SCOPE_WRITE, SCOPE_ALL, hasScope } from "./oau
 import { registerWriteTools } from "./writes.js";
 import { registerClubPlayerTools } from "./clubplayers.js";
 import { registerBulkTools } from "./bulk.js";
+import { registerBroadcastTools } from "./broadcast.js";
 import { IdTokenSource } from "./idtoken.js";
 import { ActivitySink, storeActivitySink } from "./activity.js";
 
@@ -89,6 +90,7 @@ export function createApp(o: AppOptions) {
     registerWriteTools(server, ctx);
     registerClubPlayerTools(server, ctx);
     registerBulkTools(server, ctx);
+    registerBroadcastTools(server, ctx);
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     res.on("close", () => { transport.close(); server.close(); });
     try {

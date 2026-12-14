@@ -561,7 +561,15 @@ public sealed class ChatService : IChatService
                     ImageWidth = ReadInt(data, "imageWidth"),
                     ImageHeight = ReadInt(data, "imageHeight"),
                     Kind = ReadString(data, "kind"),
-                    ClubName = NullIfEmpty(ReadString(data, "clubName"))
+                    ClubName = NullIfEmpty(ReadString(data, "clubName")),
+                    BroadcastId = NullIfEmpty(ReadString(data, "broadcastId")),
+                    SenderType = NullIfEmpty(ReadString(data, "senderType")),
+                    Title = NullIfEmpty(ReadString(data, "title")),
+                    Body = NullIfEmpty(ReadString(data, "body")),
+                    Link = NullIfEmpty(ReadString(data, "link")),
+                    LinkLabel = NullIfEmpty(ReadString(data, "linkLabel")),
+                    ExpiresAt = ReadTimestamp(data, "expiresAt"),
+                    Sponsored = ReadBool(data, "sponsored")
                 });
             }
         }

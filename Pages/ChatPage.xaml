@@ -12,9 +12,52 @@
     </ContentPage.Style>
     <!-- RootGrid bottom padding is raised on iOS when the keyboard is open so InputBar stays visible. -->
     <Grid x:Name="RootGrid" RowDefinitions="Auto, *, Auto, Auto, Auto">
+        <!-- Row 0: broadcast card (TurfTimer / club / sponsor; docs/chat-broadcasts.md), then the pinned message -->
+        <VerticalStackLayout Grid.Row="0" Spacing="0">
+        <Border x:Name="BroadcastCard"
+                IsVisible="False"
+                StrokeThickness="0"
+                BackgroundColor="{AppThemeBinding Light={StaticResource PvPrimaryContainerLight}, Dark={StaticResource PvPrimaryContainerDark}}"
+                Padding="16,8,8,8"
+                Margin="0">
+            <Grid ColumnDefinitions="*, Auto">
+                <VerticalStackLayout Grid.Column="0" Spacing="2">
+                    <Label x:Name="BroadcastLabel"
+                           Style="{StaticResource PvOverline}"
+                           TextColor="{AppThemeBinding Light={StaticResource PvPrimaryLight}, Dark={StaticResource PvPrimaryDark}}" />
+                    <Label x:Name="BroadcastTitle"
+                           Style="{StaticResource PvBodyStrong}"
+                           MaxLines="2"
+                           LineBreakMode="TailTruncation" />
+                    <Label x:Name="BroadcastBody"
+                           Style="{StaticResource PvCaption}"
+                           MaxLines="4"
+                           LineBreakMode="TailTruncation" />
+                    <Button x:Name="BroadcastLinkButton"
+                            Style="{StaticResource PvButtonText}"
+                            HorizontalOptions="Start"
+                            Padding="0,6"
+                            MinimumHeightRequest="36"
+                            FontSize="14"
+                            Clicked="OnBroadcastLinkClicked"
+                            IsVisible="False" />
+                </VerticalStackLayout>
+                <Button x:Name="BroadcastCloseButton"
+                        Grid.Column="1"
+                        VerticalOptions="Start"
+                        Style="{StaticResource PvButtonText}"
+                        Text="&#x2715;"
+                        FontSize="16"
+                        Padding="12,8"
+                        MinimumWidthRequest="44"
+                        MinimumHeightRequest="44"
+                        SemanticProperties.Description="Close announcement"
+                        Clicked="OnBroadcastCloseClicked" />
+            </Grid>
+        </Border>
+
         <!-- Pinned message (admin/coach) -->
         <Border x:Name="PinnedBar"
-                Grid.Row="0"
                 IsVisible="False"
                 StrokeThickness="0"
                 BackgroundColor="{AppThemeBinding Light={StaticResource PvWarningContainerLight}, Dark={StaticResource PvWarningContainerDark}}"
@@ -49,6 +92,7 @@
                         IsVisible="False" />
             </Grid>
         </Border>
+        </VerticalStackLayout>
 
         <!-- ui-refresh: fixed, low-contrast pitch background behind the list (see ChatPitchBackground.cs) -->
         <GraphicsView x:Name="ChatBackground"

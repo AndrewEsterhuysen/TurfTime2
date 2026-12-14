@@ -82,7 +82,15 @@ public static class ChatMessageParser
             ImageWidth = ReadRestInt(fields, "imageWidth"),
             ImageHeight = ReadRestInt(fields, "imageHeight"),
             Kind = ReadRestString(fields, "kind"),
-            ClubName = NullIfEmpty(ReadRestString(fields, "clubName"))
+            ClubName = NullIfEmpty(ReadRestString(fields, "clubName")),
+            BroadcastId = NullIfEmpty(ReadRestString(fields, "broadcastId")),
+            SenderType = NullIfEmpty(ReadRestString(fields, "senderType")),
+            Title = NullIfEmpty(ReadRestString(fields, "title")),
+            Body = NullIfEmpty(ReadRestString(fields, "body")),
+            Link = NullIfEmpty(ReadRestString(fields, "link")),
+            LinkLabel = NullIfEmpty(ReadRestString(fields, "linkLabel")),
+            ExpiresAt = ReadRestTimestamp(fields, "expiresAt"),
+            Sponsored = ReadRestBool(fields, "sponsored")
         };
     }
 

@@ -123,5 +123,7 @@ foreach (var phrase in new[] { "Move a team into a club", "Team join code", "Inv
     Check(light.Contains(phrase), "help mentions club join/invite: " + phrase);
 Check(!Regex.IsMatch(light, "paywall|free trial|subscription|paid", RegexOptions.IgnoreCase), "Help does not mention the paywall");
 
+Check(light.Contains("News card:") && light.Contains("close it"), "help explains the pinned news card in Chat");
+
 Console.WriteLine(fails == 0 ? "ALL PASS" : $"{fails} FAILED");
 return fails;
