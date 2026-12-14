@@ -169,6 +169,7 @@ Andrew refocused phase 2 on 7 December 2026. Bulk team creation was dropped (`cr
 | update_team_settings (age group, season, team name; club teams) | teams with no other team admin | their team | no |
 | preview_multi_team_update → apply_multi_team_update (Kit, Duties or next match) | any club team (Details) | their team | team admins: their teams |
 | preview_club_announcement → apply_club_announcement | yes | no | no |
+| preview_developer_broadcast → apply_developer_broadcast | yes (developer only) | no | no |
 
 Rules followed (PR #15 answers, `ClubPlayerService`, `ChangePlayerPage`): coaches add players and assign them to their own team; only club admins change dates of birth; archive, merge and delete stay in the app (no deletes through the AI). A full date of birth (YYYY-MM-DD) is required for every new player; preferred name, never jersey number. Age group = `U{age on 1 January + 1}`, born on 1 January counts as already that age; players may play up, never down; Open has no limit; a team needs an age group and season before players can be assigned. Coach access is recorded on the club membership (`coachTeamId`, plus `joinedViaTeamId` if the membership is new) exactly as the app's `GetAccessAsync` does; a read-only connection never writes it.
 
@@ -177,6 +178,8 @@ Rules followed (PR #15 answers, `ClubPlayerService`, `ChangePlayerPage`): coache
 **Preview tokens:** stored in `mcp_plans` (Admin SDK, server-only, deny-all in rules like every `mcp_*` collection), bound to the user and the preview kind, valid 30 minutes (`PLAN_TTL_MINUTES`), taken atomically on apply. The applied result is kept under `{token}_done` for the same time, so a retry returns it and writes nothing. Needs a Firestore TTL policy on `mcp_plans.ttl` (added to `deploy/cloudrun.sh`). An announcement preview holds the message text for up to 30 minutes; the activity log never does.
 
 **Multi-team updates:** choose teams with exactly one of `teamIds`, `clubId` (every team in a club you Own or Admin) or `allMyTeams`. Each team is checked with `permissions.ts` (`canEditDetails`). Apply writes a team only if its doc's `updateTime` still matches the preview, so a coach's later edit is never overwritten (listed as skipped).
+
+**Developer broadcasts:** a pinned card at the top of Chat for all teams, chosen clubs or chosen teams, from TurfTimer itself. Only the TurfTimer developer (custom claim, or uid in `config/developers`) can send; the tools call the `sendBroadcast` Cloud Function with the caller's own ID token and that function re-checks. Preview = the function's dry run (nothing written; returns the team count and the plain text old app versions will show); apply = the real send with the same broadcast id (one token, one send). Needs a read-and-write connection. See docs/chat-broadcasts.md.
 
 **Club announcements:** one text message (≤ 500 characters) to all or chosen team chats in the club, written as the club admin (`userId` = them, `senderName` = their club display name) with `kind: "club_announcement"`, `clubId`, `clubName`. The app shows a "Club announcement · {club}" label and a coloured outline. Post-only: club admins still can't read those chats, and can't edit or delete the message afterwards (a team admin can hide it). Members get the usual chat push (`sendChatNotification` is unchanged).
 

@@ -30,6 +30,8 @@ public partial class ChatPage : ContentPage
 	private bool _isAdmin;
 	private ChatMessage? _replyTo;
 	private ChatMessage? _pinned;
+	private readonly BroadcastState _broadcastState = new(new PreferencesBroadcastStore());
+	private ChatBroadcast? _broadcast;
 	private int _rebuildGeneration;
 	/// <summary>True while a modal pushed from Chat (e.g. reaction picker) is open; its dismissal re-fires OnAppearing.</summary>
 	private bool _returningFromModal;
@@ -80,6 +82,7 @@ public partial class ChatPage : ContentPage
 		if (string.IsNullOrEmpty(_teamId) || _teamId.StartsWith("local_"))
 		{
 			_messages.Clear();
+			UpdateBroadcastCard();
 			ReplaceListItems(
 			[
 				new ChatDayHeader { Label = "Info" },
@@ -305,6 +308,7 @@ public partial class ChatPage : ContentPage
 		RefreshTeamChatStripSelection();
 		_messages.Clear();
 		ReplaceListItems([]);
+		UpdateBroadcastCard();
 		InputBar.IsVisible = true;
 		await StartChatAsync();
 	}
@@ -410,6 +414,7 @@ public partial class ChatPage : ContentPage
 			.OrderByDescending(m => m.PinnedAt ?? DateTimeOffset.MinValue)
 			.FirstOrDefault();
 		UpdatePinnedBar();
+		UpdateBroadcastCard();
 
 		// Build a complete snapshot, then swap ItemsSource atomically.
 		// CollectionView.Clear() mid-layout was causing iOS:
@@ -418,6 +423,10 @@ public partial class ChatPage : ContentPage
 		DateTime? lastDay = null;
 		foreach (var m in _messages)
 		{
+			// Broadcasts show as the pinned card above the list, not as a chat bubble.
+			if (m.IsBroadcast && !string.IsNullOrWhiteSpace(m.Title))
+				continue;
+
 			var localDay = m.Timestamp?.ToLocalTime().Date;
 			if (localDay is { } day && day != lastDay)
 			{
@@ -463,6 +472,57 @@ public partial class ChatPage : ContentPage
 		if (localDay.Year == today.Year)
 			return localDay.ToString("dddd, MMM d");
 		return localDay.ToString("MMM d, yyyy");
+	}
+
+	/// <summary>
+	/// Pin the newest active broadcast for this team above the messages. It comes from messages the chat
+	/// listener already loaded (or the copy remembered on this device), so it costs no extra reads.
+	/// </summary>
+	private void UpdateBroadcastCard()
+	{
+		_broadcast = string.IsNullOrEmpty(_teamId) || _teamId.StartsWith("local_", StringComparison.Ordinal)
+			? null
+			: _broadcastState.Resolve(_teamId, _messages, DateTimeOffset.UtcNow);
+
+		if (_broadcast is null)
+		{
+			BroadcastCard.IsVisible = false;
+			return;
+		}
+
+		BroadcastLabel.Text = _broadcast.Label.ToUpperInvariant();
+		BroadcastTitle.Text = _broadcast.Title;
+		BroadcastBody.Text = _broadcast.Body;
+		BroadcastBody.IsVisible = !string.IsNullOrWhiteSpace(_broadcast.Body);
+		BroadcastLinkButton.Text = _broadcast.LinkText;
+		BroadcastLinkButton.IsVisible = _broadcast.HasLink;
+		BroadcastCard.IsVisible = true;
+	}
+
+	private void OnBroadcastCloseClicked(object? sender, EventArgs e)
+	{
+		if (_broadcast is null) return;
+		_broadcastState.Close(_broadcast.Id);
+		UpdateBroadcastCard();
+	}
+
+	private async void OnBroadcastLinkClicked(object? sender, EventArgs e)
+	{
+		var card = _broadcast;
+		var url = ChatBroadcasts.SafeLink(card?.Link);
+		if (card is null || url is null) return;
+
+		// Tapping the link also dismisses the card (it stays only until closed or tapped).
+		_broadcastState.Close(card.Id);
+		UpdateBroadcastCard();
+		try
+		{
+			await Launcher.OpenAsync(new Uri(url));
+		}
+		catch (Exception ex)
+		{
+			System.Diagnostics.Debug.WriteLine($"[Chat] broadcast link: {ex.Message}");
+		}
 	}
 
 	private void UpdatePinnedBar()

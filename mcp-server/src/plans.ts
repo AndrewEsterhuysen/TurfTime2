@@ -11,7 +11,7 @@ import type { Store, Rec } from "./oauth/store.js";
 import { ToolRefused } from "./tools.js";
 
 export const PLAN_TTL_MS = Number(process.env.PLAN_TTL_MINUTES ?? 30) * 60_000;
-export type PlanKind = "club_player_import" | "multi_team_update" | "club_announcement";
+export type PlanKind = "club_player_import" | "multi_team_update" | "club_announcement" | "developer_broadcast";
 
 export interface PlanStore { store: Store; }
 

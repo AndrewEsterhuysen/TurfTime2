@@ -416,6 +416,13 @@ public static class HelpHtml
             <li>New people always join as <strong>Members</strong>. Team admins can <strong>Regenerate Invite Code</strong> to stop an old code working.</li>
             <li>A club admin invite is a different thing — see Roles.</li>
         </ul>
+        <h3>Move a team into a club</h3>
+        <p>A standalone online team (one made with just a nickname) can join a club later. Players, members, chat, history and stats all stay, and the coach stays team admin. Both sides have to agree, so nobody can pull in someone else's team. It can't be undone. There are two ways:</p>
+        <ul>
+            <li><strong>The coach starts it:</strong> the club owner or a club admin opens <strong>Settings → Club admin → Team join code</strong> and shares the code. The team's admin opens <strong>Team Admin Panel → Move this team into a club</strong>, types the code and taps <span class='key'>Join club</span>, then confirms the club name.</li>
+            <li><strong>The club starts it:</strong> the club owner or a club admin taps <strong>Settings → Club admin → Invite a team into this club</strong> and enters the team's ID or invite code. The team's admin sees <strong>Club invite</strong> in their Team Admin Panel and taps <span class='key'>Accept and join club</span> or <span class='key'>Decline</span>. Invites expire after 7 days.</li>
+            <li>Once a team is in a club it stays there. A club owner can make a new join code any time, and the old one stops working.</li>
+        </ul>
         <h3>Switching and leaving</h3>
         <ul>
             <li><strong>Select Team</strong> lists your teams. Tap one to make it current for Game, Details and Settings. Swipe right to <em>Leave</em>. Swipe left to <em>Delete</em> — only the person who created the team can delete it for everyone.</li>
@@ -513,12 +520,16 @@ public static class HelpHtml
             <li><strong>Relinquish Match Control</strong> — frees the live-match seat so another team admin can take over.</li>
             <li><strong>Transfer Ownership</strong> — nickname teams only. Passes ownership to another team admin.</li>
             <li><strong>Age group and season</strong> — club teams only; used when assigning club players.</li>
+            <li><strong>Move this team into a club</strong> — standalone online teams, team admins only. Enter the club's team join code. See <em>Teams, clubs &amp; invite codes</em>.</li>
+            <li><strong>Club invite</strong> — appears for team admins when a club has invited the team. Accept to join the club, or decline.</li>
         </ul>
         <h3>Settings → Club admin</h3>
         <ul>
             <li><strong>Your clubs</strong> — pick a club you own or administer. It lists the club's teams and whether each has a team admin. Tap a team for what you can do there.</li>
             <li><strong>Invite a club admin</strong> (club owner) — makes a single-use invite that works for 7 days. Send it to the person; they open Settings → Club admin and use <em>Redeem invite</em>. You can also change a club member's role by tapping them.</li>
             <li><strong>Create a team in this club</strong> — takes you to Team Selection with your club ready to pick.</li>
+            <li><strong>Team join code</strong> — the code a coach enters to move their existing team into your club. Share it, copy it, or make a new one (the old one stops working).</li>
+            <li><strong>Invite a team into this club</strong> — enter a standalone team's ID or invite code. Nothing moves until that team's admin accepts in their Team Admin Panel.</li>
         </ul>
         """;
 
@@ -586,6 +597,7 @@ public static class HelpHtml
             <li><strong>Long-press a message</strong> (hold about half a second) for the menu: <em>React</em>, <em>Reply</em>, <em>Pin / Unpin</em> (team admins) and <em>Delete for everyone</em> (your own messages, or any message if you are a team admin). Tap a reaction to see who reacted.</li>
             <li><strong>Photos:</strong> use the camera or photo-library buttons beside the message box. Choose up to 10 at once; whatever you have typed goes with the first photo as its caption.</li>
             <li>Photos are shrunk on your phone before sending and location data is removed. Tap a photo to open it full screen. If a send fails, tap <span class='key'>Retry</span>.</li>
+            <li><strong>News card:</strong> TurfTimer can pin a short news card at the top of Chat. Tap <span class='key'>&#x2715;</span> to close it, or tap its link to read more (that closes it too). It also goes away on its own when it expires.</li>
             <li>The chat loads the latest 100 messages.</li>
         </ul>
         """;

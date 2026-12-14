@@ -168,6 +168,45 @@ public interface ICloudTeamService
     /// <c>{teamId}_club_id</c> on the device.
     /// </summary>
     Task<CloudTeamLookup?> GetTeamLookupAsync(string teamId);
+
+    /// <summary>Club Owner / Club Admin: the club's team join code (regenerate = new code, old one stops working).</summary>
+    Task<CloudClubJoinCode> GetClubJoinCodeAsync(string clubId, bool regenerate = false);
+
+    /// <summary>
+    /// Team Admin of a standalone online team: preview (confirm false) or move (confirm true) the team
+    /// into the club named by a join code. Server-side (Cloud Function); members, data and the team's
+    /// own online access stay; the caller stays team Admin.
+    /// </summary>
+    Task<CloudClubJoinResult> JoinTeamToClubAsync(string teamId, string code, bool confirm);
+
+    /// <summary>Club Owner / Club Admin: invite a standalone team (team ID or its invite code) into the club. The team's Admin must accept.</summary>
+    Task<CloudClubJoinResult> InviteTeamToClubAsync(string clubId, string teamIdOrInviteCode);
+
+    /// <summary>Team Admin: accept (moves the team into the club) or decline the pending club invite.</summary>
+    Task<CloudClubJoinResult> RespondToClubInviteAsync(string teamId, bool accept);
+}
+
+public sealed class CloudClubJoinCode
+{
+    public string Code { get; init; } = "";
+    public string ClubId { get; init; } = "";
+    public string ClubName { get; init; } = "";
+    public string Error { get; init; } = "";
+    public bool Ok => string.IsNullOrEmpty(Error) && !string.IsNullOrEmpty(Code);
+}
+
+public sealed class CloudClubJoinResult
+{
+    public string Status { get; init; } = ""; // preview | success | error
+    public string TeamId { get; init; } = "";
+    public string TeamName { get; init; } = "";
+    public string ClubId { get; init; } = "";
+    public string ClubName { get; init; } = "";
+    public string Message { get; init; } = "";
+    public bool IsPreview => Status == "preview";
+    public bool IsInvited => Status == "invited";
+    public bool IsDeclined => Status == "declined";
+    public bool IsSuccess => Status == "success";
 }
 
 public sealed class CloudMembership
@@ -188,6 +227,14 @@ public sealed class CloudTeamLookup
     public string ClubId { get; init; } = "";
     public string ClubName { get; init; } = "";
     public string Kind { get; init; } = ""; // clubbed | nickname | ""
+    /// <summary>Paywall (server-only metadata fields; null when not set).</summary>
+    public DateTimeOffset? TrialEndsAtUtc { get; init; }
+    public DateTimeOffset? PaidUntilUtc { get; init; }
+    public DateTimeOffset? AccessUntilUtc { get; init; }
+    /// <summary>True when the server has announced the paywall (shows the trial note / heads-up).</summary>
+    public bool PaywallAnnounced { get; init; }
+    /// <summary>Pending invite from a club (standalone teams only).</summary>
+    public TurfTime2.Models.TeamClubInvite? ClubInvite { get; init; }
 }
 
 public sealed class CloudTeamJoinResult

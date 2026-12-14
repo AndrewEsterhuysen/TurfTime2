@@ -1414,6 +1414,11 @@ public sealed class CloudTeamService : ICloudTeamService
         public string AgeGroup { get; init; } = "";
         public int Season { get; init; }
         public int MaxAgeOn1Jan { get; init; }
+        public DateTimeOffset? TrialEndsAtUtc { get; init; }
+        public DateTimeOffset? PaidUntilUtc { get; init; }
+        public DateTimeOffset? AccessUntilUtc { get; init; }
+        public bool PaywallAnnounced { get; init; }
+        public TurfTime2.Models.TeamClubInvite? ClubInvite { get; init; }
     }
 
     private async Task<TeamMetadataRest?> GetTeamMetadataViaRestAsync(string teamId)
@@ -1445,8 +1450,158 @@ public sealed class CloudTeamService : ICloudTeamService
             AdminCodeHash = ReadFirestoreRestString(fields, "adminCodeHash").Trim(),
             AgeGroup = ReadFirestoreRestString(fields, "ageGroup").Trim(),
             Season = ReadFirestoreRestInt(fields, "season"),
-            MaxAgeOn1Jan = ReadFirestoreRestInt(fields, "maxAgeOn1Jan")
+            MaxAgeOn1Jan = ReadFirestoreRestInt(fields, "maxAgeOn1Jan"),
+            TrialEndsAtUtc = ReadFirestoreRestTimestamp(fields, "trialEndsAt"),
+            PaidUntilUtc = ReadFirestoreRestTimestamp(fields, "paidUntil"),
+            AccessUntilUtc = ReadFirestoreRestTimestamp(fields, "accessUntil"),
+            PaywallAnnounced = fields.TryGetProperty("paywallAnnounced", out var pa)
+                && pa.ValueKind == JsonValueKind.Object
+                && pa.TryGetProperty("booleanValue", out var pb) && pb.ValueKind == JsonValueKind.True,
+            ClubInvite = ReadFirestoreRestClubInvite(fields)
         };
+    }
+
+    /// <summary>metadata.clubInvite map (server-written), or null.</summary>
+    private static TurfTime2.Models.TeamClubInvite? ReadFirestoreRestClubInvite(JsonElement fields)
+    {
+        if (!fields.TryGetProperty("clubInvite", out var el) || el.ValueKind != JsonValueKind.Object) return null;
+        if (!el.TryGetProperty("mapValue", out var map) || !map.TryGetProperty("fields", out var f)) return null;
+        var clubId = ReadFirestoreRestString(f, "clubId").Trim();
+        if (clubId.Length == 0) return null;
+        return new TurfTime2.Models.TeamClubInvite(clubId, ReadFirestoreRestString(f, "clubName").Trim(),
+            ReadFirestoreRestTimestamp(f, "expiresAt"));
+    }
+
+    /// <summary>Firestore REST timestampValue (paywall fields), or null when missing.</summary>
+    private static DateTimeOffset? ReadFirestoreRestTimestamp(JsonElement fields, string fieldName)
+    {
+        if (!fields.TryGetProperty(fieldName, out var el) || el.ValueKind != JsonValueKind.Object) return null;
+        if (!el.TryGetProperty("timestampValue", out var ts) || ts.ValueKind != JsonValueKind.String) return null;
+        return TurfTime2.Models.TeamOnlineAccess.ParseStored(ts.GetString());
+    }
+
+    // ── Paywall phase 1: club team join code (Cloud Functions getClubJoinCode / joinTeamToClub) ──
+
+    private async Task<(JsonElement? Result, string? Error)> CallFunctionAsync(string name, object data)
+    {
+        var idToken = await GetRestIdTokenAsync().ConfigureAwait(false);
+        if (string.IsNullOrEmpty(idToken))
+            return (null, "Could not authenticate. Please check your internet connection.");
+        // Until the matching Cloud Functions are deployed the call 404s; say so plainly.
+        const string notAvailable = "This isn't available yet. It will work after the next server update.";
+        var url = $"https://us-central1-{FirebaseProjectId}.cloudfunctions.net/{name}";
+        using var req = new HttpRequestMessage(HttpMethod.Post, url);
+        req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", idToken);
+        req.Content = new StringContent(JsonSerializer.Serialize(new { data }), System.Text.Encoding.UTF8, "application/json");
+        using var resp = await SendTrackedAsync(req).ConfigureAwait(false);
+        var body = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+        FirestoreUsageMeter.RecordCallable(name);
+        try
+        {
+            using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(body) ? "{}" : body);
+            if (doc.RootElement.TryGetProperty("error", out var err))
+            {
+                var msg = err.TryGetProperty("message", out var m) ? m.GetString() : null;
+                if (resp.StatusCode == System.Net.HttpStatusCode.NotFound
+                    && (err.TryGetProperty("status", out var st) ? st.GetString() : null) is "NOT_FOUND" && string.IsNullOrWhiteSpace(msg))
+                    return (null, notAvailable);
+                return (null, string.IsNullOrWhiteSpace(msg) ? $"Server returned {(int)resp.StatusCode}." : msg);
+            }
+            if (doc.RootElement.TryGetProperty("result", out var result))
+                return (result.Clone(), null);
+        }
+        catch (JsonException) { }
+        if (resp.StatusCode == System.Net.HttpStatusCode.NotFound) return (null, notAvailable);
+        return (null, $"Server returned {(int)resp.StatusCode}.");
+    }
+
+    private static string ReadJsonString(JsonElement el, string name) =>
+        el.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+
+    public async Task<CloudClubJoinCode> GetClubJoinCodeAsync(string clubId, bool regenerate = false)
+    {
+        if (string.IsNullOrWhiteSpace(clubId)) return new CloudClubJoinCode { Error = "Choose a club." };
+        try
+        {
+            var (result, error) = await CallFunctionAsync("getClubJoinCode", new { clubId, regenerate }).ConfigureAwait(false);
+            if (result is not { } r) return new CloudClubJoinCode { Error = error ?? "Could not get the code." };
+            return new CloudClubJoinCode
+            {
+                Code = ReadJsonString(r, "code"),
+                ClubId = ReadJsonString(r, "clubId"),
+                ClubName = ReadJsonString(r, "clubName")
+            };
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[CloudTeam] GetClubJoinCode: {ex.Message}");
+            return new CloudClubJoinCode { Error = "Could not reach the server. Check your connection and try again." };
+        }
+    }
+
+    private static CloudClubJoinResult ToJoinResult(JsonElement r) => new()
+    {
+        Status = ReadJsonString(r, "status"),
+        TeamId = ReadJsonString(r, "teamId"),
+        TeamName = ReadJsonString(r, "teamName"),
+        ClubId = ReadJsonString(r, "clubId"),
+        ClubName = ReadJsonString(r, "clubName")
+    };
+
+    public async Task<CloudClubJoinResult> InviteTeamToClubAsync(string clubId, string teamIdOrInviteCode)
+    {
+        if (string.IsNullOrWhiteSpace(clubId) || string.IsNullOrWhiteSpace(teamIdOrInviteCode))
+            return new CloudClubJoinResult { Status = "error", Message = "Enter the team's ID or invite code." };
+        try
+        {
+            var (result, error) = await CallFunctionAsync("inviteTeamToClub", new { clubId, team = teamIdOrInviteCode.Trim() }).ConfigureAwait(false);
+            return result is { } r ? ToJoinResult(r) : new CloudClubJoinResult { Status = "error", Message = error ?? "Could not send the invite." };
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[CloudTeam] InviteTeamToClub: {ex.Message}");
+            return new CloudClubJoinResult { Status = "error", Message = "Could not reach the server. Check your connection and try again." };
+        }
+    }
+
+    public async Task<CloudClubJoinResult> RespondToClubInviteAsync(string teamId, bool accept)
+    {
+        if (string.IsNullOrWhiteSpace(teamId))
+            return new CloudClubJoinResult { Status = "error", Message = "No team selected." };
+        try
+        {
+            var (result, error) = await CallFunctionAsync("respondToClubInvite", new { teamId, accept }).ConfigureAwait(false);
+            return result is { } r ? ToJoinResult(r) : new CloudClubJoinResult { Status = "error", Message = error ?? "Could not answer the invite." };
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[CloudTeam] RespondToClubInvite: {ex.Message}");
+            return new CloudClubJoinResult { Status = "error", Message = "Could not reach the server. Check your connection and try again." };
+        }
+    }
+
+    public async Task<CloudClubJoinResult> JoinTeamToClubAsync(string teamId, string code, bool confirm)
+    {
+        if (string.IsNullOrWhiteSpace(teamId) || string.IsNullOrWhiteSpace(code))
+            return new CloudClubJoinResult { Status = "error", Message = "Enter the club's join code." };
+        try
+        {
+            var (result, error) = await CallFunctionAsync("joinTeamToClub", new { teamId, code = code.Trim(), confirm }).ConfigureAwait(false);
+            if (result is not { } r) return new CloudClubJoinResult { Status = "error", Message = error ?? "Could not join the club." };
+            return new CloudClubJoinResult
+            {
+                Status = ReadJsonString(r, "status"),
+                TeamId = ReadJsonString(r, "teamId"),
+                TeamName = ReadJsonString(r, "teamName"),
+                ClubId = ReadJsonString(r, "clubId"),
+                ClubName = ReadJsonString(r, "clubName")
+            };
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[CloudTeam] JoinTeamToClub: {ex.Message}");
+            return new CloudClubJoinResult { Status = "error", Message = "Could not reach the server. Check your connection and try again." };
+        }
     }
 
 
@@ -2799,7 +2954,12 @@ public sealed class CloudTeamService : ICloudTeamService
                 TeamName = meta.TeamName ?? "",
                 ClubId = meta.ClubId ?? "",
                 ClubName = meta.ClubName ?? "",
-                Kind = meta.Kind ?? ""
+                Kind = meta.Kind ?? "",
+                TrialEndsAtUtc = meta.TrialEndsAtUtc,
+                PaidUntilUtc = meta.PaidUntilUtc,
+                AccessUntilUtc = meta.AccessUntilUtc,
+                PaywallAnnounced = meta.PaywallAnnounced,
+                ClubInvite = meta.ClubInvite
             };
         }
         catch (Exception ex)

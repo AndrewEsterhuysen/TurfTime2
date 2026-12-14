@@ -48,6 +48,9 @@ public sealed class ChatService : IChatService
     {
         if (string.IsNullOrWhiteSpace(teamId) || teamId.StartsWith("local_", StringComparison.Ordinal))
             return null;
+        // Paywall: a paused team works locally; don't open a chat listener the rules would refuse.
+        if (TeamOnlineAccessCache.IsPaused(teamId))
+            return null;
 
         var uid = await _auth.EnsureSignedInAsync().ConfigureAwait(false);
         if (uid is null)
@@ -558,7 +561,15 @@ public sealed class ChatService : IChatService
                     ImageWidth = ReadInt(data, "imageWidth"),
                     ImageHeight = ReadInt(data, "imageHeight"),
                     Kind = ReadString(data, "kind"),
-                    ClubName = NullIfEmpty(ReadString(data, "clubName"))
+                    ClubName = NullIfEmpty(ReadString(data, "clubName")),
+                    BroadcastId = NullIfEmpty(ReadString(data, "broadcastId")),
+                    SenderType = NullIfEmpty(ReadString(data, "senderType")),
+                    Title = NullIfEmpty(ReadString(data, "title")),
+                    Body = NullIfEmpty(ReadString(data, "body")),
+                    Link = NullIfEmpty(ReadString(data, "link")),
+                    LinkLabel = NullIfEmpty(ReadString(data, "linkLabel")),
+                    ExpiresAt = ReadTimestamp(data, "expiresAt"),
+                    Sponsored = ReadBool(data, "sponsored")
                 });
             }
         }

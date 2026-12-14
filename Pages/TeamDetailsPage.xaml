@@ -34,6 +34,9 @@
                         </Label.GestureRecognizers>
                     </Label>
                     <Label Style="{StaticResource PvBody}" x:Name="TeamTypeLabel" Text="Type: Not configured"/>
+                    <!-- Paywall phase 1: admins see trial / online access; everyone sees the paused message. -->
+                    <Label Style="{StaticResource PvCaption}" x:Name="OnlineAccessLabel" IsVisible="False"/>
+                    <Label Style="{StaticResource PvCaption}" x:Name="OnlineAccessHeadsUpLabel" IsVisible="False" TextColor="{StaticResource PvWarningLight}"/>
 
                     <VerticalStackLayout x:Name="TeamAdminContent"
                                          IsVisible="False"
@@ -46,6 +49,20 @@
                             <Picker Style="{StaticResource PvPicker}" x:Name="TeamAgePicker" Title="Age group"/>
                             <Entry Style="{StaticResource PvEntry}" x:Name="TeamSeasonEntry" Placeholder="Season year (e.g. 2026)" Keyboard="Numeric" MaxLength="4"/>
                             <Button Style="{StaticResource PvButtonSecondary}" x:Name="SaveTeamAgeButton" Text="Save age group" Clicked="OnSaveTeamAgeClicked"/>
+                        </VerticalStackLayout>
+
+                        <VerticalStackLayout x:Name="ClubInviteSection" IsVisible="False" Spacing="8">
+                            <Label Style="{StaticResource PvBodyStrong}" Text="Club invite"/>
+                            <Label Style="{StaticResource PvCaption}" x:Name="ClubInviteLabel"/>
+                            <Button Style="{StaticResource PvButtonSecondary}" x:Name="ClubInviteAcceptButton" Text="Accept and join club" Clicked="OnClubInviteAcceptClicked"/>
+                            <Button Style="{StaticResource PvButtonSecondary}" x:Name="ClubInviteDeclineButton" Text="Decline" Clicked="OnClubInviteDeclineClicked"/>
+                        </VerticalStackLayout>
+
+                        <VerticalStackLayout x:Name="JoinClubSection" IsVisible="False" Spacing="8">
+                            <Label Style="{StaticResource PvBodyStrong}" Text="Move this team into a club"/>
+                            <Label Style="{StaticResource PvCaption}" Text="Ask the club Owner or a Club Admin for the club's team join code. Your members, players, chat, history and stats stay, and you stay team Admin. This can't be undone."/>
+                            <Entry Style="{StaticResource PvEntry}" x:Name="JoinClubCodeEntry" Placeholder="Club join code (e.g. ABCD-EFGH)" MaxLength="12"/>
+                            <Button Style="{StaticResource PvButtonSecondary}" x:Name="JoinClubButton" Text="Join club" Clicked="OnJoinClubClicked"/>
                         </VerticalStackLayout>
 
                         <StackLayout x:Name="DisplayNameSection"

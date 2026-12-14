@@ -52,7 +52,26 @@ export interface TeamAccess {
   access: string;
   /** teams/{t}/metadata/info as read (null if missing or unreadable). */
   meta: Record<string, unknown> | null;
+  /**
+   * Paywall (phase 1): online access paused. Only possible while config/paywall.enforce is on, because
+   * the server writes metadata.accessUntil only then. A paused team gets no AI access, like the rules.
+   */
+  paused: boolean;
+  /** metadata.accessUntil (ISO) when present. */
+  accessUntil: string | null;
 }
+
+/** Same test as the rules' teamOnline(): no accessUntil = not enforced = open. */
+export function isPaused(meta: Record<string, unknown> | null | undefined, now: Date = new Date()): boolean {
+  const v = meta?.accessUntil;
+  if (v == null || v === "") return false;
+  const ms = Date.parse(String(v));
+  return Number.isNaN(ms) ? false : ms <= now.getTime();
+}
+
+export const pausedMessage = (teamName: string, t: string) =>
+  "Online features for team " + (teamName || t) + " are paused because its online access has ended. " +
+  "The team still works on each phone in local mode, and everything comes back once a team admin renews online access.";
 
 export class AccessDenied extends Error {}
 
@@ -84,6 +103,7 @@ export async function clubRoleOf(ctx: ToolContext, clubId: string, cache?: Map<s
 }
 
 export function describeAccess(a: Omit<TeamAccess, "access">): string {
+  if (a.paused) return "online access paused";
   if (a.teamRole === "admin") return a.isClubAdmin ? `team admin (also club ${a.isClubOwner ? "owner" : "admin"})` : "team admin";
   if (a.isClubAdmin) {
     const who = a.isClubOwner ? "club owner" : "club admin";
@@ -108,31 +128,41 @@ export async function resolveAccess(ctx: ToolContext, teamId: string, clubCache?
   const noOtherTeamAdmin = n === 0 || (n === 1 && teamRole === "admin");
   const clubFull = isClubAdmin && noOtherTeamAdmin;
   const isNicknameCreator = !!meta && !clubId && meta.data.createdBy === ctx.uid;
+  const paused = isPaused(meta?.data);
   const base = {
     teamId, exists: !!meta || !!member, teamName: String(meta?.data.teamName ?? ""), meta: meta?.data ?? null,
     member, teamRole, clubId, clubName: String(meta?.data.clubName ?? club?.clubName ?? ""),
     clubRole: club?.role ?? null, isClubOwner: !!club?.isOwner, isClubAdmin,
     teamAdminCount: n, noOtherTeamAdmin, clubFull, isNicknameCreator,
     // Not the nickname creator on their own: the rules don't let a non-member creator read Details.
-    canReadTeamData: !!member || isClubAdmin,
-    canUseChat: !!member,
-    canEditDetails: teamRole === "admin" || isClubAdmin,
-    canEditRoster: teamRole === "admin" || clubFull,
-    rosterMode: (teamRole === "admin" ? "team" : clubFull ? "club" : null) as TeamAccess["rosterMode"],
+    canReadTeamData: !paused && (!!member || isClubAdmin),
+    canUseChat: !paused && !!member,
+    canEditDetails: !paused && (teamRole === "admin" || isClubAdmin),
+    canEditRoster: !paused && (teamRole === "admin" || clubFull),
+    rosterMode: (paused ? null : teamRole === "admin" ? "team" : clubFull ? "club" : null) as TeamAccess["rosterMode"],
+    paused,
+    accessUntil: meta?.data.accessUntil == null ? null : String(meta.data.accessUntil),
   };
   return { ...base, access: describeAccess(base) };
 }
 
 const notMember = (t: string) => `Not a member of team ${t} (and not an Owner or Club Admin of its club)`;
 
+/** Paused teams: refuse with the paywall message, but only to people who'd otherwise have access. */
+function throwIfPaused(a: TeamAccess, t: string): void {
+  if (a.paused && (a.member || a.isClubAdmin)) throw new AccessDenied(pausedMessage(a.teamName, t));
+}
+
 export async function requireRead(ctx: ToolContext, t: string): Promise<TeamAccess> {
   const a = await resolveAccess(ctx, t);
+  throwIfPaused(a, t);
   if (!a.canReadTeamData) throw new AccessDenied(notMember(t));
   return a;
 }
 
 export async function requireChat(ctx: ToolContext, t: string): Promise<TeamAccess> {
   const a = await resolveAccess(ctx, t);
+  throwIfPaused(a, t);
   if (!a.canUseChat) {
     if (a.isClubAdmin) throw new AccessDenied(`Team chat is only for members of team ${t}. Club admins can read and edit the team's details, but not its chat, unless they join the team.`);
     throw new AccessDenied(`Not a member of team ${t}`);
@@ -142,6 +172,7 @@ export async function requireChat(ctx: ToolContext, t: string): Promise<TeamAcce
 
 export async function requireDetailsEdit(ctx: ToolContext, t: string): Promise<TeamAccess> {
   const a = await resolveAccess(ctx, t);
+  throwIfPaused(a, t);
   if (!a.canEditDetails) {
     if (!a.canReadTeamData) throw new AccessDenied(notMember(t));
     throw new AccessDenied(`Only team admins (or the club's Owner and Club Admins) can change this for team ${t}`);
@@ -151,6 +182,7 @@ export async function requireDetailsEdit(ctx: ToolContext, t: string): Promise<T
 
 export async function requireRosterEdit(ctx: ToolContext, t: string): Promise<TeamAccess> {
   const a = await resolveAccess(ctx, t);
+  throwIfPaused(a, t);
   if (!a.canEditRoster) {
     if (!a.canReadTeamData) throw new AccessDenied(notMember(t));
     if (a.isClubAdmin) throw new AccessDenied(`Team ${t} has a team admin, so only they can change its roster or lineup. As a club admin you can still edit its Details (kit, duties, next match).`);

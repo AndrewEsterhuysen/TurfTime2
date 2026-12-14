@@ -44,6 +44,18 @@ public sealed class ChatMessage
 
 	public bool IsClubAnnouncement => Helpers.ChatMessageParser.IsClubAnnouncement(Kind);
 
+	// Broadcast card (kind "broadcast"; docs/chat-broadcasts.md). Older app versions ignore these and show Text.
+	public string? BroadcastId { get; set; }
+	public string? SenderType { get; set; }
+	public string? Title { get; set; }
+	public string? Body { get; set; }
+	public string? Link { get; set; }
+	public string? LinkLabel { get; set; }
+	public DateTimeOffset? ExpiresAt { get; set; }
+	public bool Sponsored { get; set; }
+
+	public bool IsBroadcast => Helpers.ChatBroadcasts.IsBroadcast(Kind);
+
 	/// <summary>"Club announcement · Cape Crusaders" (empty for normal messages).</summary>
 	public string AnnouncementLabel => IsClubAnnouncement ? Helpers.ChatMessageParser.AnnouncementLabel(ClubName) : "";
 

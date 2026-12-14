@@ -38,6 +38,10 @@ public sealed class ClubAdminPage : ContentPage
         refreshButton.Clicked += async (_, _) => await LoadClubsAsync();
         var createTeamButton = new Button { Text = "Create a team in this club" };
         createTeamButton.Clicked += OnCreateTeamClicked;
+        var inviteTeamButton = new Button { Text = "Invite a team into this club" };
+        inviteTeamButton.Clicked += OnInviteTeamClicked;
+        var joinCodeButton = new Button { Text = "Team join code" };
+        joinCodeButton.Clicked += OnTeamJoinCodeClicked;
         var inviteButton = new Button { Text = "Invite a club admin" };
         inviteButton.Clicked += OnInviteClubAdminClicked;
         _clubPicker.SelectedIndexChanged += async (_, _) => await LoadSelectedClubAsync();
@@ -54,6 +58,10 @@ public sealed class ClubAdminPage : ContentPage
             "Once someone else is team admin, club admins can see everything except chat and edit only the Details pages. " +
             "Club admins never run games unless they are the team admin. Tap a team for options."));
         _clubSection.Children.Add(createTeamButton);
+        _clubSection.Children.Add(Caption("Coaches of existing online teams can move their team into this club with the club's team join code."));
+        _clubSection.Children.Add(joinCodeButton);
+        _clubSection.Children.Add(Caption("Or invite a standalone online team yourself. Its team admin gets the invite in their Team Admin Panel and chooses to accept or decline."));
+        _clubSection.Children.Add(inviteTeamButton);
         _clubSection.Children.Add(_teamsStack);
         _clubSection.Children.Add(_ownerSection);
 
@@ -274,6 +282,65 @@ public sealed class ClubAdminPage : ContentPage
         {
             var r = await svc.RevokeInviteAsync(club.ClubId, result.Code);
             await DisplayAlert("Invite", r == "success" ? "Invite revoked." : r, "OK");
+        }
+    }
+
+    /// <summary>Club Owner / Club Admin: invite a standalone team (by ID or invite code). The team admin must accept.</summary>
+    private async void OnInviteTeamClicked(object? sender, EventArgs e)
+    {
+        var club = SelectedClub;
+        var teams = Resolve<ICloudTeamService>();
+        if (club is null || teams is null) return;
+        var entry = await DisplayPromptAsync("Invite a team",
+            "Enter the team's ID or its invite code. The team's admin will see your invite and can accept or decline it.",
+            "Send invite", "Cancel", "Team ID or invite code", 40);
+        if (string.IsNullOrWhiteSpace(entry)) return;
+        SetBusy(true);
+        CloudClubJoinResult result;
+        try { result = await teams.InviteTeamToClubAsync(club.ClubId, entry.Trim()); }
+        finally { SetBusy(false); }
+        if (!result.IsInvited)
+        {
+            await DisplayAlert("Invite a team", string.IsNullOrWhiteSpace(result.Message) ? "Could not send the invite." : result.Message, "OK");
+            return;
+        }
+        await DisplayAlert("Invite a team",
+            $"Invite sent to {result.TeamName}. Its team admin can accept it in Team Admin Panel. It expires in 7 days.", "OK");
+    }
+
+    /// <summary>Paywall phase 1: show / share / rotate the club's team join code (club Owner or Club Admin).</summary>
+    private async void OnTeamJoinCodeClicked(object? sender, EventArgs e)
+    {
+        var club = SelectedClub;
+        var teams = Resolve<ICloudTeamService>();
+        if (club is null || teams is null) return;
+        var regenerate = false;
+        while (true)
+        {
+            SetBusy(true);
+            CloudClubJoinCode result;
+            try { result = await teams.GetClubJoinCodeAsync(club.ClubId, regenerate); }
+            finally { SetBusy(false); }
+            if (!result.Ok)
+            {
+                await DisplayAlert("Team join code", result.Error, "OK");
+                return;
+            }
+            var text = $"Move your TurfTimer team into {club.ClubName}: open Team > Team Admin Panel > Move this team into a club, and enter {result.Code}";
+            var choice = await DisplayActionSheet(
+                $"Team join code for {club.ClubName}\n{result.Code}\nOnly a team's own Admin can use it to move their team in.",
+                "Done", "Make a new code", "Share code", "Copy code");
+            if (choice == "Share code")
+                await Share.Default.RequestAsync(new ShareTextRequest { Title = "Team join code", Text = text });
+            else if (choice == "Copy code")
+                await Clipboard.Default.SetTextAsync(result.Code);
+            else if (choice == "Make a new code"
+                     && await DisplayAlert("Team join code", "Make a new code? The old code will stop working.", "New code", "Cancel"))
+            {
+                regenerate = true;
+                continue;
+            }
+            return;
         }
     }
 
