@@ -10,9 +10,9 @@ public static class InviteShareHelper
     {
         var name = string.IsNullOrWhiteSpace(teamName) ? "my team" : teamName.Trim();
         return
-            $"Join my Turf Time team \"{name}\".\n\n" +
-            $"Tap this link to open Turf Time and join (app must be installed):\n{deepLink}\n\n" +
-            "If you received a QR image, press and hold it to open Turf Time and join.";
+            $"Join my Turf Timer team \"{name}\".\n\n" +
+            $"Tap this link to open Turf Timer and join (app must be installed):\n{deepLink}\n\n" +
+            "If you received a QR image, press and hold it to open Turf Timer and join.";
     }
 
     /// <summary>

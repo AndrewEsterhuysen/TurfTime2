@@ -730,7 +730,7 @@ namespace TurfTime2
                         await ShowAlertAsync(
                             "Invalid Link",
                             string.IsNullOrWhiteSpace(parseError)
-                                ? "This link is not a valid Turf Time team invite or import."
+                                ? "This link is not a valid Turf Timer team invite or import."
                                 : parseError);
                         return;
                     }

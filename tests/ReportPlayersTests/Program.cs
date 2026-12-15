@@ -84,5 +84,30 @@ Check(r9.Count == 2 && r9[1].DisplayName == "Unnamed player (#16)", "old session
 var r10 = Rows([P("#7 Hero", 7, 0)]);
 Check(r10.Count == 1 && r10[0].DisplayName == "#7 Hero", "'#7 Hero' is a real name");
 
+
+// App-wide: no user-facing "Turf Time" left in app sources, manifests or public web pages.
+{
+    var root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../.."));
+    var files = new List<string>();
+    foreach (var d in new[] { "Pages", "Helpers", "Services", "ViewModels", "Models", "Platforms", "docs" })
+        if (Directory.Exists(Path.Combine(root, d)))
+            files.AddRange(Directory.EnumerateFiles(Path.Combine(root, d), "*.*", SearchOption.AllDirectories)
+                .Where(f => !f.Contains("/bin/") && !f.Contains("/obj/") && !f.Contains("/docs/guides/"))
+                .Where(f => new[] { ".cs", ".xaml", ".plist", ".xml", ".html" }.Contains(Path.GetExtension(f))));
+    files.AddRange(new[] { "App.xaml", "App.xaml.cs", "AppShell.xaml", "AppShell.xaml.cs", "TurfTime2.csproj" }.Select(f => Path.Combine(root, f)).Where(File.Exists));
+    var hits = new List<string>();
+    foreach (var f in files)
+    {
+        var lines = File.ReadAllLines(f);
+        for (int i = 0; i < lines.Length; i++)
+        {
+            var t = lines[i].TrimStart();
+            if (t.StartsWith("//") || t.StartsWith("///") || t.StartsWith("<!--")) continue; // comments are not user-facing
+            if (System.Text.RegularExpressions.Regex.IsMatch(lines[i], @"Turf Time(?!r)")) hits.Add($"{Path.GetRelativePath(root, f)}:{i + 1}");
+        }
+    }
+    Check(files.Count > 50 && hits.Count == 0, $"no user-facing 'Turf Time' in app sources ({files.Count} files scanned)" + (hits.Count > 0 ? ": " + string.Join(", ", hits) : ""));
+}
+
 Console.WriteLine(fails == 0 ? "ALL PASS" : fails + " FAILED");
 return fails == 0 ? 0 : 1;

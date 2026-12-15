@@ -47,9 +47,9 @@ public partial class QrShareModal : ContentPage
             ShareButtonText = "Share invite (QR + link)";
             Instructions =
                 "Share via message or email using the button below. The share includes:\n" +
-                "• QR image — press and hold to open Turf Time and join\n" +
-                "• Join link — tap to open Turf Time and join (works in email and SMS)\n\n" +
-                "Turf Time must already be installed. No roster is in the QR — the team loads from the cloud after join.";
+                "• QR image — press and hold to open Turf Timer and join\n" +
+                "• Join link — tap to open Turf Timer and join (works in email and SMS)\n\n" +
+                "Turf Timer must already be installed. No roster is in the QR — the team loads from the cloud after join.";
         }
         else
         {
@@ -60,7 +60,7 @@ public partial class QrShareModal : ContentPage
             JoinLink = string.Empty;
             ShareButtonText = "Share QR Image";
             Instructions =
-                "Send this QR code image to another phone. In Turf Time, the recipient uses Team Import to scan the QR (camera or photo) and import a local copy of the roster.";
+                "Send this QR code image to another phone. In Turf Timer, the recipient uses Team Import to scan the QR (camera or photo) and import a local copy of the roster.";
         }
 
         ShareQrImageCommand = new Command(OnShareQrImage);
@@ -109,7 +109,7 @@ public partial class QrShareModal : ContentPage
         await Clipboard.Default.SetTextAsync(JoinLink);
         await DisplayAlert(
             "Link copied",
-            "Join link copied. Paste it into an email or text message.\n\nTurf Time must be installed on the receiver’s phone.",
+            "Join link copied. Paste it into an email or text message.\n\nTurf Timer must be installed on the receiver’s phone.",
             "OK");
     }
 

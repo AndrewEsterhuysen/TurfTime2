@@ -153,7 +153,7 @@ public class FcmService
     {
         // Android chat pushes are data messages so we always render them ourselves
         // (with the full-color app LargeIcon). iOS still uses APNs system UI.
-        string title = "Turf Time";
+        string title = "Turf Timer";
         string body = "New team message";
         try
         {
@@ -406,7 +406,7 @@ public class FcmService
 #elif IOS
         var content = new UNMutableNotificationContent
         {
-            Title = title ?? "Turf Time",
+            Title = title ?? "Turf Timer",
             Body = body ?? "",
             Sound = UNNotificationSound.Default,
             Badge = Helpers.ChatBadgeHelper.UnreadCount > 0

@@ -89,7 +89,7 @@ public partial class ChatPage : ContentPage
 				new ChatMessage
 				{
 					Text = "Chat is available for online (cloud) teams. Join or create an online team to start chatting.",
-					SenderName = "Turf Time",
+					SenderName = "Turf Timer",
 					IsMine = false,
 					Timestamp = DateTimeOffset.Now
 				}

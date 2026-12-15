@@ -11,7 +11,7 @@ internal static class QrCaptionComposer
     /// Shared-team invite footer shown under the QR when sending via message apps.
     /// </summary>
     public const string SharedJoinCaption =
-        "Press and hold this QR code to open Turf Time and join the team. Turf Time must be installed.";
+        "Press and hold this QR code to open Turf Timer and join the team. Turf Timer must be installed.";
 
     public static byte[] ComposeQrWithCaption(byte[] qrBgra, int qrWidth, int qrHeight, string caption)
     {

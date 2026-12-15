@@ -26,7 +26,7 @@ public static class HelpHtml
         sb.Append("<div class='build-box'><div class='build-label'>Current Build</div><div class='build-value'>")
           .Append(WebUtility.HtmlEncode(buildLine)).Append("</div></div>\n");
 
-        sb.Append("<h1>").Append(HelpIcons.Title).Append("Turf Time Help</h1>\n");
+        sb.Append("<h1>").Append(HelpIcons.Title).Append("Turf Timer Help</h1>\n");
         sb.Append("<p class='tagline'>Your sideline companion — Field View by default, fair rotations when you glance at the phone.</p>\n");
 
         sb.Append("<p class='hint'>Jump to a topic, or scroll and tap a heading to open it.</p>\n");
@@ -431,7 +431,7 @@ public static class HelpHtml
         """;
 
     private const string Roles = """
-        <p>Turf Time has two levels: the <strong>club</strong> and the <strong>team</strong>. Your role on each is separate, so you can be a club admin and also a member of a team.</p>
+        <p>Turf Timer has two levels: the <strong>club</strong> and the <strong>team</strong>. Your role on each is separate, so you can be a club admin and also a member of a team.</p>
 
         <div class='role'>
             <div class='role-name'>Club owner</div>
@@ -623,7 +623,7 @@ public static class HelpHtml
 
     private const string Crash = """
         <ul>
-            <li>If Turf Time closes by itself, the next time you open it you'll see <strong>“The app closed unexpectedly”</strong> with a one-line summary of the error.</li>
+            <li>If Turf Timer closes by itself, the next time you open it you'll see <strong>“The app closed unexpectedly”</strong> with a one-line summary of the error.</li>
             <li>Tap <span class='key'>Share</span>, then pick email or messages in the share sheet to send the saved details (when it happened, app version and the error text) to the developer — the address is at the top of this page. Tap <span class='key'>Not now</span> to skip. It is shown only once.</li>
             <li>It helps to add what you were doing just before it closed.</li>
         </ul>

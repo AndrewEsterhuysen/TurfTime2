@@ -20,7 +20,7 @@
 		<Nullable>enable</Nullable>
 
 		<!-- Display name -->
-		<ApplicationTitle>Turf Time</ApplicationTitle>
+		<ApplicationTitle>Turf Timer</ApplicationTitle>
 
 		<!-- App Identifier -->
 		<ApplicationId>com.andrewestherhuysen.turftime</ApplicationId>

@@ -83,7 +83,7 @@
             <VerticalStackLayout Padding="20,48,20,32" Spacing="0">
 
                 <!-- App logo / title line -->
-                <Label Text="⏱ Turf Time"
+                <Label Text="⏱ Turf Timer"
                        FontSize="32"
                        FontAttributes="Bold"
                        TextColor="#E8E8E8"
@@ -97,7 +97,7 @@
                        Margin="0,0,0,28" />
 
                 <!-- Welcome -->
-                <Label Text="Welcome to Turf Time!"
+                <Label Text="Welcome to Turf Timer!"
                        FontSize="22"
                        FontAttributes="Bold"
                        TextColor="#FFFFFF"
@@ -276,7 +276,7 @@
                        Margin="0,0,0,16">
                     <Label.FormattedText>
                         <FormattedString>
-                            <Span Text="Turf Time is actively growing, and your experience on the pitch shapes every feature we build. You're not just using an app — " />
+                            <Span Text="Turf Timer is actively growing, and your experience on the pitch shapes every feature we build. You're not just using an app — " />
                             <Span Text="you're part of its story." FontAttributes="Bold" TextColor="#FFFFFF" />
                             <Span Text=" Share feedback and ideas anytime. Game on! 🎉" />
                         </FormattedString>

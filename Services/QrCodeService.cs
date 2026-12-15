@@ -251,7 +251,7 @@ public static class QrCodeService
             error.Contains("BytePositionInLine", StringComparison.OrdinalIgnoreCase) ||
             error.Contains("LineNumber", StringComparison.OrdinalIgnoreCase))
         {
-            error = "This link is not a valid Turf Time team invite or import.";
+            error = "This link is not a valid Turf Timer team invite or import.";
         }
 
         return false;
@@ -390,7 +390,7 @@ public static class QrCodeService
 
         if (string.IsNullOrWhiteSpace(error))
         {
-            error = "QR payload is not valid Turf Time team data.";
+            error = "QR payload is not valid Turf Timer team data.";
         }
 
         return false;

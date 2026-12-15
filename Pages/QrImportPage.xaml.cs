@@ -140,7 +140,7 @@ public partial class QrImportPage : ContentPage
             var qrContent = QrCodeService.DecodeQrContentFromImage(stream);
             if (string.IsNullOrWhiteSpace(qrContent))
             {
-                await DisplayAlert("No QR Found", "No readable Turf Time QR code was found in this image.", "OK");
+                await DisplayAlert("No QR Found", "No readable Turf Timer QR code was found in this image.", "OK");
                 return;
             }
 
