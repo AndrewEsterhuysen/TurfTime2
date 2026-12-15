@@ -41,6 +41,7 @@ availability, nominations or any other team data. The creator writes a free-text
 | Local reminders | `Services/MatchReminderService.cs`, `Helpers/MatchReminderPlanner.cs` | Local notifications on the device (Plugin.LocalNotification). No server reads. |
 | Display name | `Helpers/UserDisplayName.cs`, `members/{uid}.displayName` | The name shown in Chat; reused as the answerer's name. |
 | Entitlement | `teamOnline()` in `firestore.rules`, `Helpers/TeamOnlineAccessCache.cs`, `docs/paywall-phase1.md` | A paused team can't read or write cloud data. Local teams (`local_` prefix) have no cloud chat. |
+| Reports | `Pages/ReportsPage.xaml(.cs)`, `Helpers/MatchReportPlayers.cs` (`EmailSubject` = "Turf Timer Match Report") | Game picker, View, HTML email, Report attachment; HTML with green header, summary tiles and tables. Polls get the same format (§12.6). |
 | Rules tests | `firestore-tests/test/*.mjs` (emulator) | Existing suites for chat, broadcasts, nominations, paywall. |
 | Team delete | `CloudTeamService.DeleteTeamAsOwner` (explicit cleanup of session subcollections); `deleteClubTeamTree` in `functions/index.js` | New collections must be cleaned up too. |
 | Usage meter | `Services/FirestoreUsageMeter.cs` | Useful to confirm no listeners stay open. |
@@ -174,6 +175,7 @@ Team-sheet poll:
   "createdAt": "<server time>",
   "updatedAt": "<server time>",
   "closedAt": null,
+  "closedReason": null,
   "messageId": "poll_k3Jd…",
   "reminderCount": 0,
   "lastReminderAt": null,
@@ -218,6 +220,7 @@ General poll:
 - **Team-sheet player key:** `"s" + SlotId`. `answers[key]` is always the **latest** answer with the latest
   responder. `history[key]` keeps the last 5 entries (phase 2).
 - **General poll vote key:** the member's uid, so one vote per member is naturally enforced; a new vote overwrites.
+- `closedReason`: `manual` or `deadline`; set when the poll closes (used by the season log, §12).
 - Size: a team sheet of 16 with answers and history is well under 20 KB.
 
 ### 5.2 Team sheet: snapshot at creation (chosen) vs live roster
@@ -368,7 +371,7 @@ match /teams/{teamId}/polls/{pollId} {
     ((pollAdmin(teamId) || (isTeamMember(teamId) && isPollCreator()))
       && request.resource.data.diff(resource.data).affectedKeys()
            .hasOnly(['question','note','contextAt','closesAt','status','closedAt','updatedAt',
-                     'reminderCount','lastReminderAt','roster','answers','history','votes'])
+                     'reminderCount','lastReminderAt','closedReason','roster','answers','history','votes'])
       && request.resource.data.kind == resource.data.kind
       && request.resource.data.options == resource.data.options
       && request.resource.data.status in ['open','closed'])
@@ -420,7 +423,8 @@ Notes:
 
 - Polls only read the roster once, to copy the team sheet at creation. They never write `roster/data`, sessions,
   Field View availability, nominations, settings or any other team document.
-- Results are shown on the card and the results page only. There is no "Apply" action anywhere.
+- Results are shown on the card, the results page and the Reports Polls view (§12) only. There is no "Apply" action anywhere.
+- The season log (§12) is written by the server from poll data only.
 
 ## 10. Local (offline, free) mode
 
@@ -435,7 +439,198 @@ Notes:
 - A **paused** team can't read or write `polls`; rules enforce it with `teamOnline`. The card is hidden.
 - Local teams stay free and unaffected.
 
-## 12. Reads, writes and cost
+## 12. Poll results log (season log)
+
+Andrew (16 Dec 2026): "Each team needs a poll document to which each poll result is appended to allow us to
+retrospectively analyse results. We can view this document in the reports section. It should be in the same format as
+the game results report."
+
+### 12.1 What gets logged, and when
+
+A compact final-results entry is appended to the team's season log when a poll:
+
+- is **closed manually** by the creator or an admin,
+- reaches its **deadline** (`closesAt`), or
+- is **deleted** while it has at least one answer or vote (a deleted poll with no answers is not logged).
+
+Entry fields (both kinds): `pollId`, `kind`, `question`, `contextAt` (date context, if any), `createdByName`,
+`createdAt`, `closedAt`, `closedReason` (`manual` / `deadline` / `deleted`), `options`, `counts`.
+
+- Team-sheet poll adds `players`: per player `{ key, name, playerId, answer (yes/no/maybe/none), byName, at }`.
+  `counts` = `{ yes, no, maybe, none, players }`.
+- General poll adds `votes`: per member `{ uid, name, answer, at }`. `counts` = `{ yes, no, maybe?, voters, members }`
+  (`members` = team member count at close, so turnout can be analysed).
+- The short answer history is **not** copied; the log keeps final results only.
+
+### 12.2 Where it lives and how it is appended
+
+`teams/{teamId}/pollLog/{season}`, one document per team per season. `season` = the calendar year of `closedAt`
+in the team's local time (e.g. `2026`). Club players already carry a `Season` year (`Models/ClubPlayer.cs`); if a
+club season ever spans calendar years, the same key can switch to it.
+
+```json
+{
+  "schemaVersion": 1,
+  "season": "2026",
+  "part": 1,
+  "updatedAt": "<server time>",
+  "entries": {
+    "k3Jd…": {
+      "pollId": "k3Jd…", "kind": "teamSheet", "question": "Who is attending training?",
+      "contextAt": "2026-12-18T06:00:00Z", "createdByName": "Coach Andrew",
+      "createdAt": "2026-12-15T08:00:00Z", "closedAt": "2026-12-17T09:00:00Z", "closedReason": "deadline",
+      "options": ["yes", "no", "maybe"],
+      "counts": { "yes": 9, "no": 2, "maybe": 1, "none": 2, "players": 14 },
+      "players": [
+        { "key": "s3", "name": "Lily", "playerId": "cp_91…", "answer": "yes", "byName": "Sarah",    "at": "2026-12-15T09:10:00Z" },
+        { "key": "s5", "name": "Noah", "playerId": "",       "answer": "no",  "byName": "Dad Mike", "at": "2026-12-16T02:02:00Z" },
+        { "key": "s7", "name": "Ben",  "playerId": "",       "answer": "none", "byName": "", "at": null }
+      ]
+    },
+    "p8Qa…": {
+      "pollId": "p8Qa…", "kind": "general", "question": "Are we meeting for a team lunch after?",
+      "createdByName": "Coach Andrew", "createdAt": "2026-12-19T01:00:00Z", "closedAt": "2026-12-20T01:00:00Z",
+      "closedReason": "manual", "options": ["yes", "no"],
+      "counts": { "yes": 8, "no": 3, "voters": 11, "members": 18 },
+      "votes": [
+        { "uid": "U1…", "name": "Sarah",    "answer": "yes", "at": "2026-12-19T01:05:00Z" },
+        { "uid": "U2…", "name": "Dad Mike", "answer": "no",  "at": "2026-12-19T03:40:00Z" }
+      ]
+    }
+  }
+}
+```
+
+**Chosen: a map keyed by `pollId`** (`entries.{pollId} = {...}`), not an `arrayUnion` list.
+
+- **Idempotent:** writing the same key twice replaces the entry instead of adding a second one. If the close trigger
+  runs twice (Cloud Functions can deliver an event more than once), or a poll is closed, reopened and closed again,
+  there is still exactly one entry per poll. `arrayUnion` only skips an element that is byte-for-byte identical, so a
+  second close with a different `closedAt` would add a duplicate.
+- **Easy to update or correct:** a reopened-and-closed poll updates its own entry (see open question 11).
+- Order doesn't matter in storage; Reports sorts entries by `closedAt`.
+- Limits that matter: the 1 MiB document size and 40,000 index entries per document; a few hundred entries are far below both.
+
+### 12.3 Size and rollover
+
+Rough stored size per entry (Firestore counts field names and values):
+
+| Entry | Estimate |
+|---|---|
+| Team-sheet poll, 16 players | header ≈ 350 B + 16 × ≈ 110 B ≈ **2.1 KB** |
+| General poll, 20 votes | header ≈ 300 B + 20 × ≈ 90 B ≈ **2.1 KB** |
+
+So about **450 entries per 1 MiB document**. A busy team with 3 polls a week logs about 150 a year, so one document
+per season is normally enough.
+
+**Rollover:** the writer keeps `part` and, before appending, checks the entry count. When the current part holds
+**350 entries** (≈ 750 KB, a safe margin under 1 MiB), the next entry goes to `pollLog/{season}_2`, then
+`{season}_3`. Part 1 keeps `parts: 2` so Reports knows how many documents to read. (Counting entries is cheaper and
+simpler than measuring bytes, and the margin covers unusually large entries.)
+
+### 12.4 Who writes the log: server trigger (chosen)
+
+**Chosen: a Cloud Functions trigger**, not the closer's app.
+
+| | Closer's app, same batch as close | Server trigger (chosen) |
+|---|---|---|
+| Deadline close | Nobody closes it; no app is running at `closesAt`. Would need a scheduled job anyway, or the entry would be missing until someone taps Close. | A scheduled job closes expired polls; the trigger logs them. |
+| Deleted poll | Works only if the deleting app remembers to append in the same batch. | `onDocumentDeleted` logs it. |
+| Old app versions / MCP | An older app that can't write the log would close without logging. | Always logged, whatever closed it. |
+| Tampering | Clients could write entries; rules would have to re-check every field. | Only the Admin SDK writes; clients can't forge entries. |
+| Cost | 1 extra write | 1 trigger run + 1–2 reads + 1 write per close (cents per year for all teams) |
+
+Functions (new `functions/pollLog.js`, pure builder shared with tests):
+
+- `logPollOnWrite` = `onDocumentWritten('teams/{teamId}/polls/{pollId}')`: when `status` changes from `open` to
+  `closed`, build the entry from the poll document (after-image, no extra read) and write `entries.{pollId}`.
+- `logPollOnDelete` = `onDocumentDeleted('teams/{teamId}/polls/{pollId}')`: if the poll had answers or votes, log it
+  with `closedReason: "deleted"`.
+- `closeExpiredPolls` = `onSchedule` (every hour): collection-group query `polls` where `status == 'open'` and
+  `closesAt <= now`, set `status: 'closed'`, `closedAt`, `closedReason: 'deadline'`. Reads only the polls it closes
+  (plus the query), so an hour with nothing due costs about 1 read. Needs a collection-group index on
+  `status` + `closesAt` (`firestore.indexes.json`). Deadline entries can appear up to an hour after `closesAt`; the
+  app already treats the poll as closed for answers at `closesAt`.
+- Write path: read the current part doc (1 read) to check the entry count and rollover, then `set(..., { merge: true })`
+  with the field path `entries.{pollId}` so other entries are untouched.
+- Re-delivery: if `entries.{pollId}` already exists with the same `closedAt`, do nothing.
+
+### 12.5 Rules for the log
+
+```
+match /teams/{teamId}/pollLog/{season} {
+  allow read: if canReadTeamData(teamId) && teamOnline(teamId);      // members read
+  allow create, update: if false;                                   // server (Admin SDK) only
+  allow delete: if isTeamAdmin(teamId) || isTeamOwner(teamId) || clubFullControl(teamId);
+}
+```
+
+- Members can read; nobody can write from the app, so entries can't be edited or forged.
+- Admin "corrections": a team admin may **delete a whole season log** (or the server offers an admin-only remove of
+  one entry later). Proposed: admins don't edit entries, to keep the history trustworthy (open question 12).
+- **Deleting a poll never removes its log entry:** the delete trigger only adds entries, and no client can write the log.
+- Team delete: `deleteClubTeamTree` uses `recursiveDelete` and removes `pollLog`. The app's
+  `CloudTeamService.DeleteTeamAsOwner` must delete `pollLog/*` explicitly, like `polls/*`.
+
+### 12.6 Reports: Polls section in the same format as the match report
+
+Today `Pages/ReportsPage.xaml(.cs)` ("Match Reports") has a game picker, **View**, **HTML** (email the report as the
+body) and **Report** (email the saved HTML file as an attachment), and shows the report in a `WebView`.
+`GenerateHtmlReport` builds the HTML: green "⚽ Turf Timer 🥅" header, team name, "vs" line, a **Match Summary**
+section with a `summary-grid` of `summary-item` tiles, and tables with green header rows (Match Timeline, Player
+Statistics via `Helpers/MatchReportPlayers.cs`). Both email buttons use subject `MatchReportPlayers.EmailSubject`
+= "Turf Timer Match Report"; saved files are named `TurfTime_Report_{yyyyMMdd_HHmmss}_{id}.html`.
+
+Proposed UI:
+
+- A two-way switch at the top of Reports: **Matches | Polls** (Polls only for online teams).
+- **Polls list:** season picker (default current season), then closed polls newest first: question, kind, closed date,
+  counts ("Yes 9 · No 2 · Maybe 1 · No answer 2"). Tap one, or pick it and press **View**.
+- **Poll detail:** same HTML layout and CSS as the match report (reuse the stylesheet from `GenerateHtmlReport`,
+  moved into a small shared helper, e.g. `Helpers/ReportHtmlStyle.cs`):
+  - Header "⚽ Turf Timer 🥅", team name, and the question where the match report shows the "vs" line.
+  - **Poll Summary** section with `summary-grid` tiles: Kind, Date (context date or created date), Created by,
+    Created, Closed (and reason), then counts: Yes, No, Maybe, No answer (team sheet) or Yes, No, (Maybe), Voted /
+    Members (general).
+  - **Answers** table. Team sheet: `Player | Answer | Answered by | Time`. General: `Member | Vote | Time`.
+    Grouped by answer (Yes, No, Maybe, No answer), in team-sheet order within a group.
+- **Same share options:** **HTML** emails the poll report as the body; **Report** attaches the saved HTML file
+  (`TurfTime_PollReport_{yyyyMMdd_HHmm}_{pollId}.html`). Subject: "Turf Timer Poll Report" (new
+  `PollReportHtml.EmailSubject`, next to `MatchReportPlayers.EmailSubject`). The attachment email body text matches
+  the match report's, with "poll report".
+- Season overview (optional, later): one HTML page listing all closed polls of the season with counts, same style.
+
+Reads: the Polls view reads the season log document(s) **once when it is opened** (1 read, or one per rollover part),
+keeps it in memory while on the page, and re-reads only on pull-to-refresh or season change. **No listener**, no
+polling. Cache the last loaded log per team and season on the device so reopening Reports offline still shows it.
+
+Who sees it: all team members can read the log (rules above). Whether Reports shows Polls to members or only to
+admins is open question 13; general-poll voter names are visible to whoever can see it.
+
+### 12.7 Season analysis (later phase, cheap)
+
+Computed on the device from the season log already loaded, so **no extra reads**:
+
+- Team-sheet polls: per player, Yes / No / Maybe counts and **Yes rate** across the season's team-sheet polls
+  (players matched by `playerId` when present, else by name).
+- General polls: number of polls, average turnout (`voters / members`), Yes share per poll.
+- Shown as a "Season totals" section under the Polls list, same table style.
+
+### 12.8 Log edge cases
+
+- **Reopened poll:** the entry stays until the poll is closed again; the next close **updates** the same entry
+  (same `pollId` key) with the new final results and `closedAt` (open question 11).
+- **Poll closed with no answers:** logged anyway for manual close (shows zero answers); a deleted poll with no
+  answers is not logged.
+- **Deadline with no scheduled run (function outage):** the next hourly run closes and logs it.
+- **Trigger failure:** Cloud Functions v2 retries can be enabled (`retry: true`) for the log triggers; idempotent keys
+  make retries safe.
+- **Paused team:** members can't read the log while paused (same as other team data); the server still logs closes.
+- **Season boundary:** a poll created in December and closed in January goes to the January year.
+- **Retention:** keep season logs until the team is deleted, unless Andrew wants older seasons removed
+  (open question 10).
+
+## 13. Reads, writes and cost
 
 Rule: **no polling, no listeners while the app is inactive, listeners only while the relevant screen is visible.**
 
@@ -457,10 +652,16 @@ Estimate per team per poll (12 member devices):
 | 12 answers, on average 2 other devices have Chat open | ≈ 24 | 12 |
 | Reminder | ≈ 14 | 2 |
 | Results opened by creator | 1 | 0 |
+| **Season log** (§12): close trigger reads current log part, writes entry | 1–2 (server) | 1 (server) |
+| Deadline close: hourly job (only polls that are due) + status write | ≈ 1 per closed poll | 1 |
+| Delete with answers: delete trigger logs it | 1–2 (server) | 1 (server) |
+| Reports → Polls opened | 1 per device (season log; +1 per rollover part) | 0 |
 
-Total ≈ 70–90 reads and ≈ 16 writes per poll. Inactive or backgrounded apps add **0**.
+Total ≈ 70–90 reads and ≈ 16 writes per poll while it is open, plus **about 2–3 server reads and 2 server writes**
+to close and log it, and **1 read per device** each time Reports → Polls is opened. Inactive or backgrounded apps
+add **0**. The hourly deadline job costs about 1 read per run when nothing is due (≈ 24 reads a day in total).
 
-## 13. Edge cases
+## 14. Edge cases
 
 - **Roster changes after creation:** the snapshot keeps the team sheet as it was. Results show snapshot names.
 - **Player added later:** creator can add them to the snapshot while open, or start a new poll.
@@ -473,13 +674,13 @@ Total ≈ 70–90 reads and ≈ 16 writes per poll. Inactive or backgrounded app
 - **Member leaves the team:** their general vote stays in results with the stored name.
 - **Multiple teams:** everything is per team; remembered players and hidden cards are keyed by team.
 - **Deadline passed while offline:** the queued write is rejected by rules; the app says "Poll closed".
-- **Deleted poll:** delete the poll doc and soft-delete the pointer message.
-- **Team deleted:** add `polls/*` to `CloudTeamService.DeleteTeamAsOwner` cleanup and to `deleteClubTeamTree`.
+- **Deleted poll:** delete the poll doc and soft-delete the pointer message. If it had answers or votes, its log entry stays in the season log (§12).
+- **Team deleted:** add `polls/*` to `CloudTeamService.DeleteTeamAsOwner` and `pollLog/*` cleanup and to `deleteClubTeamTree`.
 - **Notifications off:** the member misses the push but sees the card in Chat.
 - **Many polls:** keep at most 3 open polls listened to at once; older closed polls are read only when opened from
-  a "Past polls" list (one read per poll, on demand).
+  Reports → Polls, which reads the season log once (§12.6).
 
-## 14. Test plan
+## 15. Test plan
 
 **Rules (emulator, new `firestore-tests/test/polls.test.mjs`)**
 - Admin creates both kinds; member creates general only when the setting is on; member never creates team sheet.
@@ -494,10 +695,20 @@ Total ≈ 70–90 reads and ≈ 16 writes per poll. Inactive or backgrounded app
 **Functions (`functions/test`)**
 - `sendChatNotification` text and data for poll and reminder; chat and broadcast behaviour unchanged.
 
+**Poll log**
+- Functions (`functions/test/pollLog.test.js`): entry built correctly for team-sheet and general polls (fields, counts,
+  `none` players, turnout); manual close, deadline close and delete-with-answers each add one entry; delete with no
+  answers adds none; running the trigger twice gives one entry; reopen + close updates the same entry; rollover to
+  `{season}_2` at 350 entries; hourly job closes only polls past `closesAt`.
+- Rules: member can read `pollLog`; member, creator and admin client writes rejected; admin can delete a season log;
+  deleting a poll leaves its entry; paused team can't read.
+
 **App unit tests (new `tests/PollTests`, pure helpers)**
 - Card state for both kinds; remembered players first; closed/deadline state; latest answer and responder name.
 - Team sheet snapshot building (skip unnamed slots); counts and grouping; remembered list max 6, per team.
 - Pointer parsing and old-version fallback text.
+- Poll report HTML: header, summary tiles, table columns for both kinds, grouping, HTML escaping of questions and names,
+  subject "Turf Timer Poll Report"; season list sorting; season totals (later phase).
 
 **Simulator / device (iPhone 13 iOS 27, iPhone SE iOS 26, one Android)**
 - Create each kind; push arrives; tapping opens the right team's Chat.
@@ -509,19 +720,24 @@ Total ≈ 70–90 reads and ≈ 16 writes per poll. Inactive or backgrounded app
 - Offline answer then reconnect; paused team hides the card; local team shows nothing.
 - Leave Chat and background the app: no listener stays open (`FirestoreUsageMeter`).
 - Old app version shows the fallback message.
+- Poll log: close a poll, let one reach its deadline, delete one with answers; each appears once in Reports → Polls;
+  delete a logged poll and check its entry remains.
+- Reports → Polls: same look as the match report; View, HTML email and Report attachment work; season switch;
+  offline shows the cached log; confirm only one read of the log per open (usage meter).
 
-## 15. Phased plan and rough effort
+## 16. Phased plan and rough effort
 
 | Phase | Scope | Effort |
 |---|---|---|
 | 1 | Data model, rules + emulator tests, `sendChatNotification` branches, pointer messages, Chat card for both kinds, team-sheet snapshot, remembered players, create page | 4–6 days |
 | 2 | Results page, close/reopen/delete, reminder with rate limit, history (team sheet), local deadline reminder, optional members-create setting, team delete cleanup, Help text | 2–3 days |
-| 3 | TestFlight build, Andrew tests, then ask before rules/functions deploy and merge | 1 day |
-| Later | Custom answer options, targeted reminders for general polls, remembered players synced across devices, "Past polls" list | — |
+| 3 | Season poll log: log triggers, hourly deadline close, index, rules, Reports → Polls list and detail in match-report format, email options, tests | 3–4 days |
+| 4 | TestFlight build, Andrew tests, then ask before rules/functions deploy and merge | 1 day |
+| Later | Season totals and analysis, custom answer options, targeted reminders for general polls, remembered players synced across devices | — |
 
-Deploy order when approved: rules → functions → app. Old apps show the fallback text meanwhile.
+Total ≈ 10–14 days. Deploy order when approved: rules and indexes → functions → app. Old apps show the fallback text meanwhile.
 
-## 16. Open questions for Andrew
+## 17. Open questions for Andrew
 
 1. Who can create polls? Proposed: team Admins by default, with an optional team setting to let any member create
    general polls. Should members ever be allowed to create team-sheet polls?
@@ -533,3 +749,11 @@ Deploy order when approved: rules → functions → app. Old apps show the fallb
 7. Keep the short answer history on team-sheet polls (phase 2), or only the latest answer?
 8. Can a club admin create polls for a team (proposed: only when they have full control, same as other admin actions)?
 9. How long should a closed poll's card stay in Chat (proposed: 7 days)?
+10. **Retention:** keep every season log until the team is deleted (proposed), or remove logs older than a set time?
+11. **Reopened poll:** update the existing log entry when it is closed again (proposed), or add a second entry for
+    each close?
+12. **Admin corrections:** should team admins be able to remove single log entries, or only delete a whole season log?
+13. **Who sees Polls in Reports:** all team members (proposed, same as match reports), or admins only? This matters
+    for general-poll voter names.
+14. **Season key:** calendar year of the close date (proposed), or the club season if it differs?
+15. **Deadline logging delay:** is up to one hour after the deadline acceptable for the entry to appear (hourly job)?
