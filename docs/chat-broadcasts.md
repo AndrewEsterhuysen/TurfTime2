@@ -9,7 +9,9 @@ is built in this branch**.
 - One broadcast system with three sender types: `developer` (all users, or chosen clubs/teams), `club` (a club
   admin to chosen teams in their club) and `advertiser` (later).
 - Display: a card pinned at the top of Chat. It does not scroll with the messages and is not a blocking overlay.
-  It stays until the user closes it, taps its link, or it expires. Closing is remembered on the device.
+  It stays until the user closes it, taps its link, or it expires. Closing is remembered on the device, **per team**:
+  closing it (X or link tap) in one team's Chat hides it only there; it stays in the other team chats until closed
+  in each of them (build 96; build 95 closed it in all teams at once).
 - **No constant automated Firestore reads.** No polling and no new listeners. A broadcast reaches the app through
   data it already loads: the server writes it into each target team's existing `messages` collection, which the
   open chat listener (or the initial chat load) already delivers.
@@ -74,7 +76,8 @@ developer -> sendBroadcast (callable, developer only)  or  scripts/broadcast/sen
 - `ChatMessage` gains the card fields; both parsers (SDK snapshot and REST) read them.
 - `ChatBroadcasts` / `BroadcastState` (Helpers/ChatBroadcast.cs): pick the newest active, not-closed card from the
   loaded messages; remember it per team on the device so it still shows if it scrolls out of the latest 100
-  or appears before the chat loads; remember closed ids (newest 100).
+  or appears before the chat loads; remember closed ids per team (newest 100 per team, Preferences key
+  `chat_broadcast_closed_team_{teamId}`).
 - Chat: the card sits above the pinned-message bar (row 0), with a ✕ close button and the link button.
   Tapping the link opens it in the browser (https only) and also closes the card. Broadcast messages are not
   shown as chat bubbles in the new app.
@@ -128,7 +131,9 @@ ordinary message that scrolls away.
 ## Not in this phase
 
 - Editing or recalling a sent broadcast (a team admin can hide it on their team).
-- Closing a card on all of a user's devices (it is closed per device; syncing would need a write to the user's own doc).
+- Closing a card on all of a user's devices (it is closed per device and per team; syncing would need a write to the user's own doc).
+- Migration from build 95: its device-wide dismissal list (`chat_broadcast_closed`) is ignored, so a card closed in
+  build 95 shows again in every team until it is closed there or expires. Fine for the test broadcasts.
 - Targeting by role (admins only) or by age group.
 
 ## Deploy (needs Andrew's OK)

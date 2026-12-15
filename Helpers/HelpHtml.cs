@@ -597,7 +597,7 @@ public static class HelpHtml
             <li><strong>Long-press a message</strong> (hold about half a second) for the menu: <em>React</em>, <em>Reply</em>, <em>Pin / Unpin</em> (team admins) and <em>Delete for everyone</em> (your own messages, or any message if you are a team admin). Tap a reaction to see who reacted.</li>
             <li><strong>Photos:</strong> use the camera or photo-library buttons beside the message box. Choose up to 10 at once; whatever you have typed goes with the first photo as its caption.</li>
             <li>Photos are shrunk on your phone before sending and location data is removed. Tap a photo to open it full screen. If a send fails, tap <span class='key'>Retry</span>.</li>
-            <li><strong>News card:</strong> TurfTimer can pin a short news card at the top of Chat. Tap <span class='key'>&#x2715;</span> to close it, or tap its link to read more (that closes it too). It also goes away on its own when it expires.</li>
+            <li><strong>News card:</strong> TurfTimer can pin a short news card at the top of Chat. Tap <span class='key'>&#x2715;</span> to close it, or tap its link to read more (that closes it too). Closing it hides it only in that team's chat; it stays in your other team chats until you close it there. It also goes away on its own when it expires.</li>
             <li>The chat loads the latest 100 messages.</li>
         </ul>
         """;

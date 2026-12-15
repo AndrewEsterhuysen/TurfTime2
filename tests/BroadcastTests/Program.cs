@@ -67,17 +67,29 @@ Check(ChatBroadcasts.Pick(new[] { Card("old", sentMinutesAgo: 600), Card("new", 
 Check(ChatBroadcasts.Pick(new[] { Card("old", sentMinutesAgo: 600), Card("new", sentMinutesAgo: 1) }, now, id => id == "new")?.Id == "old", "after closing the newest, the older active card shows");
 Check(ChatBroadcasts.Pick(Array.Empty<ChatMessage>(), now, none) is null, "no messages: no card");
 
-// --- device state ---
+// --- device state (closing is per team) ---
 var store = new MemStore();
 var st = new BroadcastState(store);
-Check(!st.IsClosed("a"), "state: not closed at first");
-st.Close("a"); st.Close("a");
-Check(st.IsClosed("a") && !st.IsClosed("b"), "state: close is remembered per broadcast");
-Check(new BroadcastState(store).IsClosed("a"), "state: survives a new instance (app restart)");
-for (int i = 0; i < 150; i++) st.Close("id" + i);
-Check(st.IsClosed("id149") && !st.IsClosed("a") && JsonSerializer.Deserialize<List<string>>(store.D["chat_broadcast_closed"])!.Count == ChatBroadcasts.MaxClosedIds, "state: keeps only the newest " + ChatBroadcasts.MaxClosedIds + " closed ids");
-store.D["chat_broadcast_closed"] = "not json";
-Check(!new BroadcastState(store).IsClosed("x"), "state: corrupt data is ignored");
+Check(!st.IsClosed("t1", "a"), "state: not closed at first");
+st.Close("t1", "a"); st.Close("t1", "a");
+Check(st.IsClosed("t1", "a") && !st.IsClosed("t1", "b"), "state: close is remembered per broadcast");
+Check(!st.IsClosed("t2", "a"), "state: closing in one team does not close it in another team");
+Check(new BroadcastState(store).IsClosed("t1", "a") && !new BroadcastState(store).IsClosed("t2", "a"), "state: per-team close survives a new instance (app restart)");
+st.Close("t2", "a");
+Check(st.IsClosed("t2", "a") && st.IsClosed("t1", "a"), "state: the same card can then be closed in the other team");
+st.Close("", "z"); st.Close("t3", "");
+Check(!st.IsClosed("", "z") && !st.IsClosed("t3", ""), "state: empty team or id is ignored");
+for (int i = 0; i < 150; i++) st.Close("t1", "id" + i);
+Check(st.IsClosed("t1", "id149") && !st.IsClosed("t1", "a") && JsonSerializer.Deserialize<List<string>>(store.D["chat_broadcast_closed_team_t1"])!.Count == ChatBroadcasts.MaxClosedIds, "state: each team keeps only the newest " + ChatBroadcasts.MaxClosedIds + " closed ids");
+Check(st.IsClosed("t2", "a"), "state: trimming one team's list leaves other teams alone");
+store.D["chat_broadcast_closed_team_t9"] = "not json";
+Check(!new BroadcastState(store).IsClosed("t9", "x"), "state: corrupt data is ignored");
+
+// --- migration: build 95 stored dismissals per device; those no longer count ---
+var old = new MemStore();
+old.D["chat_broadcast_closed"] = JsonSerializer.Serialize(new List<string> { "a" });
+var so = new BroadcastState(old);
+Check(!so.IsClosed("t1", "a") && so.Resolve("t1", new[] { Card("a") }, now)?.Id == "a" && so.Resolve("t2", new[] { Card("a") }, now)?.Id == "a", "migration: a card closed on build 95 (device-wide) shows again in every team");
 
 // --- Resolve: pinned card from loaded messages, remembered when it scrolls out of the 100 loaded ---
 var s2 = new BroadcastState(new MemStore());
@@ -87,10 +99,27 @@ var later = s2.Resolve("t1", Array.Empty<ChatMessage>(), now.AddHours(1));
 Check(later?.Id == "a" && later.Link == "https://x.com", "resolve: remembered card still shows when it is no longer in the loaded messages");
 Check(s2.Resolve("t2", Array.Empty<ChatMessage>(), now) is null, "resolve: another team has no card");
 Check(s2.Resolve("t1", Array.Empty<ChatMessage>(), now.AddDays(11)) is null, "resolve: remembered card stops at its expiry");
-s2.Close("a");
-Check(s2.Resolve("t1", new[] { Card("a") }, now) is null && s2.Resolve("t1", Array.Empty<ChatMessage>(), now) is null, "resolve: after close neither the list nor the remembered copy shows it");
-s2.Close("a");
-Check(s2.Resolve("t1", new[] { Card("a"), Card("b", sentMinutesAgo: 1) }, now)?.Id == "b", "resolve: a newer card shows after an older one was closed");
+
+// --- Andrew's case: the same broadcast reaches several teams; closing it in one keeps it in the others ---
+var s3 = new BroadcastState(new MemStore());
+var msgs = new[] { Card("news") };
+Check(s3.Resolve("teamA", msgs, now)?.Id == "news" && s3.Resolve("teamB", msgs, now)?.Id == "news" && s3.Resolve("teamC", msgs, now)?.Id == "news", "per-team: card shows in all three teams");
+s3.Close("teamA", "news");
+Check(s3.Resolve("teamA", msgs, now) is null && s3.Resolve("teamA", Array.Empty<ChatMessage>(), now) is null, "per-team: closed in team A -> hidden in team A (loaded and remembered copy)");
+Check(s3.Resolve("teamB", msgs, now)?.Id == "news" && s3.Resolve("teamC", msgs, now)?.Id == "news", "per-team: still shown in team B and team C");
+Check(s3.Resolve("teamB", Array.Empty<ChatMessage>(), now)?.Id == "news", "per-team: remembered copy in team B still shown");
+s3.Close("teamB", "news");
+Check(s3.Resolve("teamB", msgs, now) is null && s3.Resolve("teamC", msgs, now)?.Id == "news", "per-team: closing in team B hides it there only");
+s3.Close("teamC", "news");
+Check(s3.Resolve("teamC", msgs, now) is null, "per-team: closing in the last team hides it there");
+Check(new BroadcastState(new MemStore()) is not null && s3.Resolve("teamD", msgs, now)?.Id == "news", "per-team: a team that never closed it still shows it");
+
+var s4 = new BroadcastState(new MemStore());
+s4.Close("t1", "a");
+Check(s4.Resolve("t1", new[] { Card("a") }, now) is null && s4.Resolve("t2", new[] { Card("a") }, now)?.Id == "a", "resolve: after close in t1 it is hidden in t1 but shown in t2");
+Check(s4.Resolve("t1", new[] { Card("a"), Card("b", sentMinutesAgo: 1) }, now)?.Id == "b", "resolve: a newer card shows after an older one was closed");
+s4.Close("t1", "b");
+Check(s4.Resolve("t2", new[] { Card("a"), Card("b", sentMinutesAgo: 1) }, now)?.Id == "b", "resolve: closing b in t1 does not hide b in t2");
 
 Console.WriteLine(fails == 0 ? "ALL PASS" : $"{fails} FAILED");
 return fails == 0 ? 0 : 1;

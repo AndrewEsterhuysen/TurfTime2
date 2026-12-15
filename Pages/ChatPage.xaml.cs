@@ -502,7 +502,7 @@ public partial class ChatPage : ContentPage
 	private void OnBroadcastCloseClicked(object? sender, EventArgs e)
 	{
 		if (_broadcast is null) return;
-		_broadcastState.Close(_broadcast.Id);
+		_broadcastState.Close(_teamId, _broadcast.Id);
 		UpdateBroadcastCard();
 	}
 
@@ -513,7 +513,7 @@ public partial class ChatPage : ContentPage
 		if (card is null || url is null) return;
 
 		// Tapping the link also dismisses the card (it stays only until closed or tapped).
-		_broadcastState.Close(card.Id);
+		_broadcastState.Close(_teamId, card.Id);
 		UpdateBroadcastCard();
 		try
 		{
