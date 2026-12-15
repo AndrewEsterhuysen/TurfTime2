@@ -474,8 +474,8 @@ public partial class ReportsPage : ContentPage
         sb.AppendLine("</head>");
         sb.AppendLine("<body>");
 
-        // Header with Turf Time branding
-        sb.AppendLine("    <div class='header'>⚽ Turf Time 🥅</div>");
+        // Header with Turf Timer branding
+        sb.AppendLine("    <div class='header'>⚽ Turf Timer 🥅</div>");
 
         // Parse session data and generate report sections
         try
@@ -707,32 +707,20 @@ public partial class ReportsPage : ContentPage
                 sb.AppendLine("        <table>");
                 sb.AppendLine("            <tr><th>Player</th><th>Field Time</th><th>Bench Time</th><th>Rotations In</th><th>Rotations Out</th></tr>");
 
-                foreach (var player in playerStats.EnumerateArray())
+                // Unnamed, unused squad slots ("#11 Player"...) are left out; see MatchReportPlayers.
+                foreach (var row in MatchReportPlayers.BuildRows(root, playerStats))
                 {
-                    JsonElement name;
-                    if (!player.TryGetProperty("PlayerName", out name) && !player.TryGetProperty("playerName", out name))
-                        continue;
-
-                    var fieldTime = 0;
-                    if (player.TryGetProperty("FieldSeconds", out var ft) || player.TryGetProperty("timeOnField", out ft)) fieldTime = SafeInt(ft);
-                    var benchTime = 0;
-                    if (player.TryGetProperty("BenchSeconds", out var bt) || player.TryGetProperty("timeOnBench", out bt)) benchTime = SafeInt(bt);
-                    var rotIn = 0;
-                    if (player.TryGetProperty("RotationsIn", out var ri) || player.TryGetProperty("rotationsIn", out ri)) rotIn = SafeInt(ri);
-                    var rotOut = 0;
-                    if (player.TryGetProperty("RotationsOut", out var ro) || player.TryGetProperty("rotationsOut", out ro)) rotOut = SafeInt(ro);
-
-                    var fieldMinutes = fieldTime / 60;
-                    var fieldSeconds = fieldTime % 60;
-                    var benchMinutes = benchTime / 60;
-                    var benchSeconds = benchTime % 60;
+                    var fieldMinutes = row.FieldSeconds / 60;
+                    var fieldSeconds = row.FieldSeconds % 60;
+                    var benchMinutes = row.BenchSeconds / 60;
+                    var benchSeconds = row.BenchSeconds % 60;
 
                     sb.AppendLine($"            <tr>");
-                    sb.AppendLine($"                <td>{name.GetString()}</td>");
+                    sb.AppendLine($"                <td>{row.DisplayName}</td>");
                     sb.AppendLine($"                <td>{fieldMinutes}:{fieldSeconds:D2}</td>");
                     sb.AppendLine($"                <td>{benchMinutes}:{benchSeconds:D2}</td>");
-                    sb.AppendLine($"                <td>{rotIn}</td>");
-                    sb.AppendLine($"                <td>{rotOut}</td>");
+                    sb.AppendLine($"                <td>{row.RotationsIn}</td>");
+                    sb.AppendLine($"                <td>{row.RotationsOut}</td>");
                     sb.AppendLine($"            </tr>");
                 }
 
@@ -769,7 +757,7 @@ public partial class ReportsPage : ContentPage
         sb.AppendLine("    </style>");
         sb.AppendLine("</head>");
         sb.AppendLine("<body>");
-        sb.AppendLine("    <div class='header'>⚽ Turf Time 🥅</div>");
+        sb.AppendLine("    <div class='header'>⚽ Turf Timer 🥅</div>");
         sb.AppendLine("    <div class='message'>No match data available yet.</div>");
         sb.AppendLine("    <div class='message'>Complete a game to generate reports.</div>");
         sb.AppendLine("</body>");
@@ -802,7 +790,7 @@ public partial class ReportsPage : ContentPage
             // Use MAUI Email API
             var message = new EmailMessage
             {
-                Subject = "Turf Time Match Report",
+                Subject = MatchReportPlayers.EmailSubject,
                 Body = currentHtmlReport,
                 BodyFormat = EmailBodyFormat.Html
             };
@@ -851,7 +839,7 @@ public partial class ReportsPage : ContentPage
             // Attach HTML to email
             var message = new EmailMessage
             {
-                Subject = "Turf Time Match Report",
+                Subject = MatchReportPlayers.EmailSubject,
                 Body = "Please find the attached match report. Open the HTML file in any browser to view the report. You can also save it as a PDF using your browser's 'Print to PDF' feature.",
                 BodyFormat = EmailBodyFormat.PlainText
             };
