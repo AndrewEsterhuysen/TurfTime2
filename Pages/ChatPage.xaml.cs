@@ -75,6 +75,7 @@ public partial class ChatPage : ContentPage
 		RebuildTeamChatStrip(onlineIds);
 		_isAdmin = IsCurrentUserAdmin(_teamId);
 		UnpinButton.IsVisible = _isAdmin;
+		UpdatePollButton();
 
 		// Clear unread for the conversation being viewed only (not other teams).
 		ChatBadgeHelper.SetChatVisible(true, _teamId);
@@ -83,6 +84,7 @@ public partial class ChatPage : ContentPage
 		{
 			_messages.Clear();
 			UpdateBroadcastCard();
+			StopPollWatches(clear: true);
 			ReplaceListItems(
 			[
 				new ChatDayHeader { Label = "Info" },
@@ -122,6 +124,8 @@ public partial class ChatPage : ContentPage
 		// Drop in-flight loads and snapshots so nothing touches the list while the page is hidden.
 		_chatSwitch.Invalidate();
 		_subscription.Clear();
+		// Poll listeners only while Chat is visible.
+		StopPollWatches(clear: false);
 	}
 
 	private void OnChatBadgeChanged()
@@ -304,11 +308,13 @@ public partial class ChatPage : ContentPage
 		ApplyChatTitle();
 		_isAdmin = IsCurrentUserAdmin(_teamId);
 		UnpinButton.IsVisible = _isAdmin;
+		UpdatePollButton();
 		ChatBadgeHelper.SetChatVisible(true, _teamId);
 		RefreshTeamChatStripSelection();
 		_messages.Clear();
 		ReplaceListItems([]);
 		UpdateBroadcastCard();
+		StopPollWatches(clear: true);
 		InputBar.IsVisible = true;
 		await StartChatAsync();
 	}
@@ -415,6 +421,7 @@ public partial class ChatPage : ContentPage
 			.FirstOrDefault();
 		UpdatePinnedBar();
 		UpdateBroadcastCard();
+		UpdatePollCards();
 
 		// Build a complete snapshot, then swap ItemsSource atomically.
 		// CollectionView.Clear() mid-layout was causing iOS:
@@ -425,6 +432,10 @@ public partial class ChatPage : ContentPage
 		{
 			// Broadcasts show as the pinned card above the list, not as a chat bubble.
 			if (m.IsBroadcast && !string.IsNullOrWhiteSpace(m.Title))
+				continue;
+			// Polls show as cards above the list; their pointer and reminder messages are not bubbles
+			// (reminders still push and count as unread).
+			if (PollKinds.IsPollMessage(m.Kind))
 				continue;
 
 			var localDay = m.Timestamp?.ToLocalTime().Date;

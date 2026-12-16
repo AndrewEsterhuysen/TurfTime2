@@ -1,4 +1,4 @@
-﻿using System.Text;
+using System.Text;
 using System.Text.Json;
 using TurfTime2.Helpers;
 using TurfTime2.Models;
@@ -22,7 +22,9 @@ public partial class ReportsPage : ContentPage
     protected override async void OnAppearing()
     {
         base.OnAppearing();
-        DetailsPage.ApplyPageTeamTitle(this, "Match Reports");
+        DetailsPage.ApplyPageTeamTitle(this, _pollMode ? "Poll Reports" : "Match Reports");
+        UpdateReportKindSwitch();
+        if (_pollMode) return;
         await LoadReportsAsync();
     }
 
@@ -379,7 +381,7 @@ public partial class ReportsPage : ContentPage
     /// <summary>Nominations entry for the selected match — shared teams only (spec §4).</summary>
     private void UpdateNominationsButton(SessionSummary session)
     {
-        NominationsButton.IsVisible = IsSharedTeam() && TeamNominationsOptions.IsEnabled() && session.EndTime is not null;
+        NominationsButton.IsVisible = !_pollMode && IsSharedTeam() && TeamNominationsOptions.IsEnabled() && session.EndTime is not null;
     }
 
     private async void OnNominationsClicked(object sender, EventArgs e)
@@ -790,7 +792,7 @@ public partial class ReportsPage : ContentPage
             // Use MAUI Email API
             var message = new EmailMessage
             {
-                Subject = MatchReportPlayers.EmailSubject,
+                Subject = _pollMode ? PollReportHtml.EmailSubject : MatchReportPlayers.EmailSubject,
                 Body = currentHtmlReport,
                 BodyFormat = EmailBodyFormat.Html
             };
@@ -839,8 +841,8 @@ public partial class ReportsPage : ContentPage
             // Attach HTML to email
             var message = new EmailMessage
             {
-                Subject = MatchReportPlayers.EmailSubject,
-                Body = "Please find the attached match report. Open the HTML file in any browser to view the report. You can also save it as a PDF using your browser's 'Print to PDF' feature.",
+                Subject = _pollMode ? PollReportHtml.EmailSubject : MatchReportPlayers.EmailSubject,
+                Body = _pollMode ? PollReportHtml.AttachmentBody : "Please find the attached match report. Open the HTML file in any browser to view the report. You can also save it as a PDF using your browser's 'Print to PDF' feature.",
                 BodyFormat = EmailBodyFormat.PlainText
             };
 
@@ -915,7 +917,11 @@ public partial class ReportsPage : ContentPage
 
             // Get current selected session for filename
             string fileName;
-            if (GameSessionPicker.SelectedIndex >= 0 && GameSessionPicker.SelectedIndex < availableReports.Count)
+            if (_pollMode)
+            {
+                fileName = PollReportHtml.FileName(DateTime.Now, _pollReportId);
+            }
+            else if (GameSessionPicker.SelectedIndex >= 0 && GameSessionPicker.SelectedIndex < availableReports.Count)
             {
                 var session = availableReports[GameSessionPicker.SelectedIndex];
                 // Use session ID and date for unique filename

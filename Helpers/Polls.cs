@@ -114,6 +114,18 @@ public static class PollLogic
         return id.Length == 0 ? null : id;
     }
 
+    /// <summary>Poll id from a pointer (poll_{id}) or reminder (pollrem_{id}_{n}) message id.</summary>
+    public static string? PollIdFromAnyMessageId(string? messageId)
+    {
+        if (string.IsNullOrEmpty(messageId)) return null;
+        if (messageId.StartsWith("pollrem_", StringComparison.Ordinal))
+        {
+            var last = messageId.LastIndexOf('_');
+            return last > 8 ? messageId[8..last] : null;
+        }
+        return PollIdFromMessageId(messageId);
+    }
+
     public static string AnswerLabel(string? answer) => answer switch
     {
         "yes" => "Yes",

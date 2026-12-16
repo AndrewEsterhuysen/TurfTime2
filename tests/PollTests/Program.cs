@@ -75,6 +75,7 @@ var roster = PollLogic.BuildRoster(new[] { (3, "zed", "", false), (1, "Amy", "p"
 Check(roster.Select(r => r.Key).SequenceEqual(new[] { "s1", "s3", "g1", "g2", "g3", "g4" }), "roster: sorted, no borrowed/blank, max 4 guests: " + string.Join(",", roster.Select(r => r.Key)));
 Check(PollLogic.PollIdFromMessageId("poll_abc") == "abc" && PollLogic.PollIdFromMessageId("pollrem_abc_1") is null && PollLogic.ReminderMessageId("abc", 2) == "pollrem_abc_2", "message ids");
 Check(PollLogic.NewPollId(new Random(1)).Length == 20, "poll id length");
+Check(PollLogic.PollIdFromAnyMessageId("pollrem_abc_12") == "abc" && PollLogic.PollIdFromAnyMessageId("poll_xyz") == "xyz" && PollLogic.PollIdFromAnyMessageId("pollrem_") is null && PollLogic.PollIdFromAnyMessageId("m1") is null, "poll id from pointer or reminder id");
 
 // --- commit bodies ---
 JsonElement Writes(string body) => JsonDocument.Parse(body).RootElement.GetProperty("writes");
@@ -160,6 +161,11 @@ Check(html.Contains("<td>Lily</td><td class='ans'>Yes</td><td>Dad</td>") && html
 var sh = PollReportHtml.ForSeason("2027", season.Entries, "Team", tz);
 Check(sh.Contains("Season 2027 Summary") && sh.Contains("Lunch?") && sh.Split("class='section-title'>Poll Summary").Length == 3, "season report: overview + each poll");
 Check(PollReportHtml.FileName(new DateTime(2027, 3, 6, 14, 5, 0), "a/b c") == "TurfTime_PollReport_20270306_1405_abc.html", "report file name");
+
+var live = PollLogParser.FromPoll(p);
+Check(live.IsTeamSheet && live.Count("yes") == 1 && live.NoAnswer == 1 && live.Players.Count == 3 && live.ReasonText == "Still open" && live.Players.Single(x => x.Key == "s1").ByName == "Dad", "live poll -> log entry (email from results)");
+var liveG = PollLogParser.FromPoll(gen, 5);
+Check(liveG.NoAnswer == 3 && liveG.Votes.Count == 2, "live general -> log entry with member count");
 
 Console.WriteLine(fails == 0 ? "ALL PASS" : $"{fails} FAILED");
 return fails == 0 ? 0 : 1;

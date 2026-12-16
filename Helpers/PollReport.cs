@@ -34,6 +34,7 @@ public sealed class PollLogEntry
         "deadline" => "Closed at the deadline",
         "manual" => "Closed early",
         "deleted" => "Deleted while open",
+        "open" => "Still open",
         _ => "Closed"
     };
 }
@@ -64,6 +65,38 @@ public sealed class PollSeasonDoc
 
 public static class PollLogParser
 {
+    /// <summary>A live poll in the log shape (for emailing current results from the results page).</summary>
+    public static PollLogEntry FromPoll(Poll p, int? memberCount = null)
+    {
+        var t = PollLogic.Tally(p, memberCount);
+        var e = new PollLogEntry
+        {
+            PollId = p.Id, Kind = p.Kind, Question = p.Question, CreatedByName = p.CreatedByName, CreatedAt = p.CreatedAt,
+            ContextAt = p.ContextAt, ClosedAt = p.ClosedAt, ClosedReason = p.IsClosed ? p.ClosedReason : "open", Options = p.Options.ToList(),
+        };
+        e.Counts["yes"] = t.Yes;
+        e.Counts["no"] = t.No;
+        if (p.HasMaybe) e.Counts["maybe"] = t.Maybe;
+        if (p.IsTeamSheet)
+        {
+            e.Counts["none"] = t.None ?? 0;
+            e.Counts["players"] = p.Roster.Count;
+            foreach (var r in p.Roster)
+            {
+                p.Answers.TryGetValue(r.Key, out var a);
+                e.Players.Add(new PollLogPlayer { Key = r.Key, Name = r.Name, Answer = a?.Answer ?? "none", ByName = a?.ByName ?? "", At = a?.At });
+            }
+        }
+        else
+        {
+            e.Counts["voters"] = t.Answered;
+            e.Counts["members"] = memberCount;
+            foreach (var v in p.Votes.Values.OrderBy(v => v.At ?? DateTimeOffset.MaxValue))
+                e.Votes.Add(new PollLogVote { Uid = v.Uid, Name = v.Name, Answer = v.Answer, At = v.At });
+        }
+        return e;
+    }
+
     /// <summary>Parse one season log doc (REST JSON). Entries newest first.</summary>
     public static PollSeasonDoc Parse(string json)
     {

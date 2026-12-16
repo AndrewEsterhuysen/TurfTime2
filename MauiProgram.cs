@@ -1,4 +1,4 @@
-﻿using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging;
 using Microsoft.Maui.LifecycleEvents;
 using Plugin.Firebase.Auth;
 using Plugin.Firebase.Bundled.Shared;
@@ -136,6 +136,7 @@ namespace TurfTime2
             builder.Services.AddSingleton<Services.IChatImageProcessor, Services.ChatImageProcessor>();
             builder.Services.AddSingleton<Services.IChatImageCache, Services.ChatImageCache>();
             builder.Services.AddSingleton<Services.IChatService, Services.ChatService>();
+            builder.Services.AddSingleton<Services.IPollService, Services.PollService>();
             builder.Services.AddSingleton<Services.ICloudTeamService, Services.CloudTeamService>();
 
             // Register native game services and view-model

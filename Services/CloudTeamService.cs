@@ -2586,6 +2586,11 @@ public sealed class CloudTeamService : ICloudTeamService
             //    Firestore does not cascade, and the owner is still an Admin at this point
             //    (rules also allow the owner after members/* are gone).
             await DeleteSessionNominationsAsync(teamId).ConfigureAwait(false);
+            // Polls, then the season poll log (owner may delete it; the log trigger skips polls deleted
+            // once the team metadata is gone, and these go first so an open poll's late log write lands
+            // before pollLog is cleared).
+            await DeleteCollectionDocsAsync($"teams/{teamId}/polls").ConfigureAwait(false);
+            await DeleteCollectionDocsAsync($"teams/{teamId}/pollLog").ConfigureAwait(false);
             await DeleteCollectionDocsAsync($"teams/{teamId}/members").ConfigureAwait(false);
             await DeleteCollectionDocsAsync($"teams/{teamId}/messages").ConfigureAwait(false);
             await DeleteCollectionDocsAsync($"teams/{teamId}/sessions").ConfigureAwait(false);

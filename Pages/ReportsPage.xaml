@@ -9,7 +9,7 @@
     <ContentPage.Style>
         <StaticResource Key="PvPage" />
     </ContentPage.Style>
-    <Grid RowDefinitions="Auto,Auto,Auto,*">
+    <Grid RowDefinitions="Auto,Auto,Auto,Auto,*">
         <!-- Load error / cloud-unavailable notice -->
         <Border x:Name="NoticeCard" Style="{StaticResource PvCardWarning}" Grid.Row="0"
                 Margin="16,16,16,0" Padding="12,8" IsVisible="False">
@@ -21,16 +21,31 @@
             </VerticalStackLayout>
         </Border>
 
+        <!-- Matches | Polls (shared teams; specs/polls.md) -->
+        <Grid x:Name="ReportKindSwitch" Grid.Row="1" ColumnDefinitions="*,*" ColumnSpacing="8" Margin="16,16,16,0" IsVisible="False">
+            <Button x:Name="MatchesKindButton" Grid.Column="0" Text="Matches" Clicked="OnMatchesKindClicked" CornerRadius="18" HeightRequest="40" BorderWidth="1" FontFamily="InterSemiBold" FontSize="14" />
+            <Button x:Name="PollsKindButton" Grid.Column="1" Text="Polls" Clicked="OnPollsKindClicked" CornerRadius="18" HeightRequest="40" BorderWidth="1" FontFamily="InterSemiBold" FontSize="14" />
+        </Grid>
+
         <!-- Game Selection Picker -->
-        <Border Style="{StaticResource PvCard}" Grid.Row="1" Margin="16,16,16,0">
+        <Border x:Name="GamePickerCard" Style="{StaticResource PvCard}" Grid.Row="2" Margin="16,16,16,0">
             <VerticalStackLayout Spacing="8">
                 <Label Style="{StaticResource PvCardTitle}" Text="Select Game" HorizontalOptions="Start"/>
                 <Picker Style="{StaticResource PvPicker}" x:Name="GameSessionPicker" Title="Choose a completed game..." SelectedIndexChanged="OnGameSessionSelected"/>
             </VerticalStackLayout>
         </Border>
 
+        <!-- Poll season log pickers -->
+        <Border x:Name="PollPickerCard" Style="{StaticResource PvCard}" Grid.Row="2" Margin="16,16,16,0" IsVisible="False">
+            <VerticalStackLayout Spacing="8">
+                <Label Style="{StaticResource PvCardTitle}" Text="Select Poll" HorizontalOptions="Start"/>
+                <Picker Style="{StaticResource PvPicker}" x:Name="PollSeasonPicker" Title="Season" SelectedIndexChanged="OnPollSeasonSelected"/>
+                <Picker Style="{StaticResource PvPicker}" x:Name="PollEntryPicker" Title="Choose a closed poll..." SelectedIndexChanged="OnPollEntrySelected"/>
+            </VerticalStackLayout>
+        </Border>
+
         <!-- Button Container -->
-        <VerticalStackLayout Grid.Row="2" 
+        <VerticalStackLayout Grid.Row="3" 
                            Padding="16,16,16,8" 
                            Spacing="8"
                            x:Name="ButtonContainer">
@@ -60,7 +75,7 @@
         </VerticalStackLayout>
 
         <!-- WebView for HTML Report Display -->
-        <WebView Grid.Row="3" 
+        <WebView Grid.Row="4" 
                  x:Name="ReportWebView"
                  BackgroundColor="White" />
     </Grid>
