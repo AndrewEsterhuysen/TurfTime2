@@ -95,6 +95,30 @@ public partial class OptionsPage : ContentPage
         NominationsStateLabel.Text = on ? "ON" : "OFF";
         NominationsSwitch.IsEnabled = admin;
         NominationsReadOnlyHint.IsVisible = !admin;
+
+        // Polls switch (same settings doc, already refreshed above).
+        var membersPolls = TeamPollOptions.MembersCanCreate(TeamNominationsOptions.CurrentTeamId());
+        PollsOptionsCard.IsVisible = true;
+        PollsSwitch.IsToggled = membersPolls;
+        PollsStateLabel.Text = membersPolls ? "ON" : "OFF";
+        PollsSwitch.IsEnabled = admin;
+        PollsReadOnlyHint.IsVisible = !admin;
+    }
+
+    private async void OnPollsToggled(object sender, ToggledEventArgs e)
+    {
+        if (_loading) return;
+        if (!TeamNominationsOptions.IsCurrentUserAdmin())
+        {
+            _loading = true;
+            PollsSwitch.IsToggled = TeamPollOptions.MembersCanCreate(TeamNominationsOptions.CurrentTeamId());
+            _loading = false;
+            return;
+        }
+        PollsStateLabel.Text = e.Value ? "ON" : "OFF";
+        var ok = await TeamPollOptions.SetMembersCanCreateAsync(e.Value);
+        PollsReadOnlyHint.Text = ok ? "Only Admins can change this." : "Couldn't save. Check your connection and try again.";
+        PollsReadOnlyHint.IsVisible = !ok;
     }
 
     private void OnEnableGoalDetailsToggled(object sender, ToggledEventArgs e)

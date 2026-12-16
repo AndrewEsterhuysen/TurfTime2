@@ -31,6 +31,8 @@ rules_version = '2';
 //   broadcasts/{broadcastId}        (server-only broadcast records; the cards themselves are chat messages kind 'broadcast')
 //   club_join_codes/{code}          (server-only club join code index; Admin SDK only)
 //   clubs/{clubId}/private/{docId}  (server-only, e.g. current team join code)
+//   teams/{teamId}/polls/{pollId}   (polls: one doc per poll with all answers; specs/polls.md)
+//   teams/{teamId}/pollLog/{season} (season poll results log; server-only writes)
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -847,7 +849,8 @@ service cloud.firestore {
           && request.resource.data.get('kind', '') == ''
           && !request.resource.data.keys().hasAny(['senderType', 'broadcastId', 'title', 'body', 'link', 'linkLabel', 'expiresAt', 'sponsored', 'notify'])
         )
-        || clubAnnouncementOk(teamId));
+        || clubAnnouncementOk(teamId)
+        || pollMessageOk(teamId, messageId));
 
       allow update: if isTeamMember(teamId) && teamOnline(teamId) && (
         // Toggle reactions — only the reactions map may change
@@ -989,6 +992,195 @@ service cloud.firestore {
         && teamOnline(teamId);
       allow delete: if docId == 'status'
         && (isTeamAdmin(teamId) || isTeamOwner(teamId) || clubFullControl(teamId));
+    }
+
+
+    // ---- Polls (specs/polls.md) -------------------------------------------------------------------
+    // teams/{teamId}/polls/{pollId}: one doc per poll holding all answers. Results are display-only.
+    // Team-sheet polls: members answer per player, ONE player per write. Rules can't iterate the changed
+    // keys of a map (affectedKeys().toList() is denied by the emulator, checked Dec 2026), so the client
+    // names the player it changed in lastAnswerKey and the rules validate exactly that entry.
+    // General polls: one vote per member, stored under the member's uid.
+    // closeTaskName / closeTaskFor / closeTaskState are written by the server (Cloud Tasks) only.
+    function pollPath(teamId, pollId) {
+      return /databases/$(database)/documents/teams/$(teamId)/polls/$(pollId);
+    }
+
+    function teamSettingsPath(teamId) {
+      return /databases/$(database)/documents/teams/$(teamId)/details/settings;
+    }
+
+    function pollAdmin(teamId) {
+      return isTeamAdmin(teamId) || clubFullControl(teamId);
+    }
+
+    function membersMayCreateGeneralPolls(teamId) {
+      return exists(teamSettingsPath(teamId))
+        && get(teamSettingsPath(teamId)).data.get('membersCanCreatePolls', 'false') == 'true';
+    }
+
+    function optionalTs(d, k) {
+      return !(k in d) || d[k] == null || d[k] is timestamp;
+    }
+
+    function pollRosterOk(d) {
+      return d.roster is list && d.roster.size() > 0 && d.roster.size() <= 30
+        && d.rosterKeys is list && d.rosterKeys.size() == d.roster.size();
+    }
+
+    function pollCreateOk(teamId, pollId) {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['schemaVersion', 'kind', 'question', 'note', 'contextAt', 'closesAt', 'options',
+                               'status', 'createdByUid', 'createdByName', 'createdAt', 'updatedAt', 'closedAt',
+                               'closedReason', 'messageId', 'reminderCount', 'lastReminderAt', 'roster',
+                               'rosterKeys', 'answers', 'votes'])
+        && d.schemaVersion == 1
+        && d.kind in ['teamSheet', 'general']
+        && d.question is string && d.question.size() > 0 && d.question.size() <= 140
+        && d.get('note', '') is string && d.get('note', '').size() <= 300
+        && optionalTs(d, 'contextAt') && optionalTs(d, 'closesAt')
+        && (d.get('closesAt', null) == null || d.closesAt > request.time)
+        && d.status == 'open'
+        && d.get('closedAt', null) == null
+        && d.createdByUid == request.auth.uid
+        && d.get('createdByName', '') is string && d.get('createdByName', '').size() <= 40
+        && d.createdAt == request.time
+        && d.get('reminderCount', 0) == 0
+        && d.get('lastReminderAt', null) == null
+        && d.get('answers', {}).size() == 0
+        && d.get('votes', {}).size() == 0
+        && d.messageId == 'poll_' + pollId
+        && (
+          (d.kind == 'teamSheet' && pollAdmin(teamId) && pollRosterOk(d)
+            && d.options == ['yes', 'no', 'maybe'])
+          || (d.kind == 'general'
+            && (pollAdmin(teamId) || (isTeamMember(teamId) && membersMayCreateGeneralPolls(teamId)))
+            && !('roster' in d) && !('rosterKeys' in d)
+            && (d.options == ['yes', 'no'] || d.options == ['yes', 'no', 'maybe']))
+        );
+    }
+
+    function pollOpenForAnswers() {
+      return resource.data.status == 'open'
+        && (resource.data.get('closesAt', null) == null || request.time <= resource.data.closesAt);
+    }
+
+    function sheetAnswerOk(e) {
+      return e is map
+        && e.keys().hasOnly(['answer', 'byUid', 'byName', 'at'])
+        && e.answer in ['yes', 'no', 'maybe']
+        && e.byUid == request.auth.uid
+        && e.byName is string && e.byName.size() <= 40
+        && e.at == request.time;
+    }
+
+    function sheetAnswerChangeOk() {
+      let d = request.resource.data;
+      let k = d.get('lastAnswerKey', '');
+      let after = d.get('answers', {});
+      let diff = after.diff(resource.data.get('answers', {}));
+      return resource.data.kind == 'teamSheet'
+        && d.diff(resource.data).affectedKeys().hasOnly(['answers', 'lastAnswerKey'])
+        && k is string && k in resource.data.rosterKeys
+        && diff.affectedKeys().hasOnly([k]) && diff.affectedKeys().size() == 1
+        && k in after && sheetAnswerOk(after[k]);
+    }
+
+    function generalVoteChangeOk() {
+      let d = request.resource.data;
+      let uid = request.auth.uid;
+      let after = d.get('votes', {});
+      let diff = after.diff(resource.data.get('votes', {}));
+      return resource.data.kind == 'general'
+        && d.diff(resource.data).affectedKeys().hasOnly(['votes'])
+        && diff.affectedKeys().hasOnly([uid])
+        && (!(uid in after) || (
+          after[uid] is map
+          && after[uid].keys().hasOnly(['answer', 'name', 'at'])
+          && after[uid].answer in resource.data.options
+          && after[uid].name is string && after[uid].name.size() <= 40
+          && after[uid].at == request.time));
+    }
+
+    function pollStatusChangeOk(d) {
+      return (d.status == 'closed' && d.closedAt == request.time && d.closedReason in ['manual', 'deadline'])
+        || (d.status == 'open' && d.get('closedAt', null) == null
+            && (d.get('closesAt', null) == null || d.closesAt > request.time));
+    }
+
+    function pollReminderOk(d) {
+      return resource.data.status == 'open'
+        && d.lastReminderAt == request.time
+        && d.reminderCount == resource.data.get('reminderCount', 0) + 1
+        && (resource.data.get('lastReminderAt', null) == null
+            || request.time >= resource.data.lastReminderAt + duration.value(1, 'h'));
+    }
+
+    // Creator or team admin: edit the question / context / deadline, close (any time) / reopen, remind.
+    function pollManagerUpdateOk(teamId) {
+      let d = request.resource.data;
+      let ch = d.diff(resource.data).affectedKeys();
+      return (pollAdmin(teamId) || (isTeamMember(teamId) && resource.data.createdByUid == request.auth.uid))
+        && ch.hasOnly(['question', 'note', 'contextAt', 'closesAt', 'status', 'closedAt', 'closedReason',
+                       'updatedAt', 'reminderCount', 'lastReminderAt'])
+        && d.status in ['open', 'closed']
+        && d.question is string && d.question.size() > 0 && d.question.size() <= 140
+        && d.get('note', '') is string && d.get('note', '').size() <= 300
+        && optionalTs(d, 'contextAt') && optionalTs(d, 'closesAt')
+        && (!('closesAt' in ch) || d.get('closesAt', null) == null || d.closesAt > request.time)
+        && (!(('status' in ch) || ('closedAt' in ch) || ('closedReason' in ch)) || pollStatusChangeOk(d))
+        && (!(('reminderCount' in ch) || ('lastReminderAt' in ch)) || pollReminderOk(d));
+    }
+
+    match /teams/{teamId}/polls/{pollId} {
+      allow read: if canReadTeamData(teamId) && teamOnline(teamId);
+
+      allow create: if signedIn() && teamOnline(teamId) && pollCreateOk(teamId, pollId);
+
+      allow update: if signedIn() && teamOnline(teamId) && (
+        pollManagerUpdateOk(teamId)
+        || (isTeamMember(teamId) && pollOpenForAnswers() && (sheetAnswerChangeOk() || generalVoteChangeOk()))
+      );
+
+      // Deleting a poll never removes its season log entry (the log is server-only).
+      allow delete: if pollAdmin(teamId)
+        || (isTeamMember(teamId) && resource.data.createdByUid == request.auth.uid)
+        || isTeamOwner(teamId);
+    }
+
+    // Season poll results log, written by the server (functions/polls.js). Members read; kept until the
+    // team is deleted (the owner's delete cascade, or deleteClubTeamTree for club teams).
+    match /teams/{teamId}/pollLog/{season} {
+      allow read: if canReadTeamData(teamId) && teamOnline(teamId);
+      allow create, update: if false;
+      allow delete: if isTeamOwner(teamId);
+    }
+
+    // Poll pointer ('poll', created in the same batch as the poll) and reminder ('poll_reminder', in the same
+    // batch as the poll's lastReminderAt update) chat messages. They trigger the push and pin the card.
+    function pollMessageOk(teamId, messageId) {
+      let d = request.resource.data;
+      let pid = d.get('pollId', '');
+      return d.get('kind', '') in ['poll', 'poll_reminder']
+        && (isTeamMember(teamId) || clubFullControl(teamId))
+        && d.keys().hasOnly(['text', 'userId', 'senderName', 'timestamp', 'kind', 'pollId', 'pollKind'])
+        && d.userId == request.auth.uid
+        && d.text is string && d.text.size() > 0 && d.text.size() <= 500
+        && d.get('senderName', '') is string && d.get('senderName', '').size() <= 40
+        && d.timestamp is timestamp
+        && pid is string && pid.size() > 0 && pid.size() <= 64
+        && existsAfter(pollPath(teamId, pid))
+        && (
+          (d.kind == 'poll' && messageId == 'poll_' + pid
+            && !exists(pollPath(teamId, pid))
+            && getAfter(pollPath(teamId, pid)).data.createdByUid == request.auth.uid
+            && d.get('pollKind', '') == getAfter(pollPath(teamId, pid)).data.kind)
+          || (d.kind == 'poll_reminder'
+            && messageId == 'pollrem_' + pid + '_' + string(getAfter(pollPath(teamId, pid)).data.reminderCount)
+            && (getAfter(pollPath(teamId, pid)).data.createdByUid == request.auth.uid || pollAdmin(teamId))
+            && getAfter(pollPath(teamId, pid)).data.status == 'open'
+            && getAfter(pollPath(teamId, pid)).data.lastReminderAt == request.time)
+        );
     }
 
     // Game logs

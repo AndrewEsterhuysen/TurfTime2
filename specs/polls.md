@@ -872,3 +872,21 @@ Each needs Andrew's OK. Old apps show the fallback text meanwhile.
 15. **Early close:** should team admins be able to close a poll created by a member (if members can create general
     polls), or only the creator? Proposed: creator and team admins.
 16. **Queue region:** `us-central1` next to the functions (proposed), or `australia-southeast1` next to `turftimer-mcp`?
+
+## Build notes (feature/polls)
+
+Built to this spec with the approved defaults. Where the build differs from the text above, or made a judgement call:
+
+- **One player per write.** The emulator refuses `affectedKeys().toList()`, so a team-sheet answer writes one player plus `lastAnswerKey` naming it; the rules check that key is on the roster and is the only answer that changed. No answer history map (approved).
+- **Guests** (up to 4, keys `g1`–`g4`) are added when the poll is created; the roster can't be edited afterwards. Roster limit is 30 entries (players + guests).
+- **Managers** (creator / team admins) can edit the question, note and deadline, close, reopen, remind and delete, but can't change anyone's answers or votes.
+- **Season log** is written only by the server (`onPollWritten`); clients can't write or delete it, except the team owner during team delete. Season = calendar year in Australia/Sydney time. A poll deleted while open with answers is logged with reason `deleted`; a poll deleted during team deletion (metadata gone) is not logged.
+- **closePollAtDeadline** is an HTTP function deployed with public invoker; the function itself verifies the Cloud Tasks OIDC token (audience = function URL, email = poll-tasks service account). Stale/duplicate tasks are no-ops.
+- **onPollWritten** runs with retry on and ignores events older than 1 hour.
+- **Push**: poll and reminder pushes read the poll question (one extra read per push). Tapping a poll push opens that team's Chat, where the card is.
+- **Chat**: poll and reminder messages are not shown as bubbles; the card is pinned under the news card. Chat listens to at most 3 polls (newest pointers, plus polls remembered on the device). The poll doc listener is a change signal; each change reloads the poll via REST (no SDK map parsing).
+- **New poll** button is the chart icon next to the camera in the Chat input bar (Chat has no toolbar).
+- **Fallback close**: if a creator/admin opens Chat after the deadline and the poll is still open, their app closes it with reason `deadline`.
+- **Club admins** with full control may create polls and their Chat pointer (rules); the app has no entry point because club admins without a team seat don't use Chat.
+- **Reports → Polls** has a season picker (2026 to the current year) and a poll picker with an "All polls" season report. Email/attachment/view work like match reports (subject "Turf Timer Poll Report").
+- **Options → Polls** switch (`membersCanCreatePolls`, default off) is saved together with `nominationsEnabled` so the settings doc is never half-written.

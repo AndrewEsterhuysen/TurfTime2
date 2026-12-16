@@ -56,6 +56,9 @@
             </Grid>
         </Border>
 
+        <!-- Poll cards (specs/polls.md): open polls, and closed ones for 7 days; built in ChatPage.Polls.cs -->
+        <VerticalStackLayout x:Name="PollCardsHost" IsVisible="False" Spacing="0" Padding="0,4" />
+
         <!-- Pinned message (admin/coach) -->
         <Border x:Name="PinnedBar"
                 IsVisible="False"
@@ -132,25 +135,33 @@
         <!-- High-contrast input so iOS caret/text are always visible and tappable -->
         <Grid x:Name="InputBar"
               Grid.Row="3"
-              ColumnDefinitions="Auto, Auto, *, Auto"
+              ColumnDefinitions="Auto, Auto, Auto, *, Auto"
               Padding="16,8"
               ColumnSpacing="4"
               BackgroundColor="{AppThemeBinding Light={StaticResource PvSurfaceLight}, Dark={StaticResource PvSurfaceDark}}">
-            <Button x:Name="CameraButton"
+            <Button x:Name="PollButton"
                     Grid.Column="0"
+                    Style="{StaticResource PvIconButton}"
+                    Text="{StaticResource PvIconChart}"
+                    SemanticProperties.Description="New poll"
+                    Clicked="OnNewPollClicked"
+                    IsVisible="False"
+                    VerticalOptions="Center" />
+            <Button x:Name="CameraButton"
+                    Grid.Column="1"
                     Style="{StaticResource PvIconButton}"
                     Text="{StaticResource PvIconCamera}"
                     SemanticProperties.Description="Take a photo"
                     Clicked="OnCameraClicked"
                     VerticalOptions="Center" />
             <Button x:Name="GalleryButton"
-                    Grid.Column="1"
+                    Grid.Column="2"
                     Style="{StaticResource PvIconButton}"
                     Text="{StaticResource PvIconPhotoLibrary}"
                     SemanticProperties.Description="Choose photos"
                     Clicked="OnGalleryClicked"
                     VerticalOptions="Center" />
-            <Border Grid.Column="2"
+            <Border Grid.Column="3"
                     StrokeThickness="1"
                     Stroke="{AppThemeBinding Light={StaticResource PvOutlineLight}, Dark={StaticResource PvOutlineDark}}"
                     BackgroundColor="{AppThemeBinding Light={StaticResource PvBackgroundLight}, Dark={StaticResource PvBackgroundDark}}"
@@ -177,7 +188,7 @@
                        Completed="OnSendClicked" />
             </Border>
             <Button x:Name="SendButton"
-                    Grid.Column="3"
+                    Grid.Column="4"
                     Text="{StaticResource PvIconSend}"
                     FontFamily="MaterialSymbols"
                     FontSize="22"

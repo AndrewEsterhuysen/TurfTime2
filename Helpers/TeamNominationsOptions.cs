@@ -83,6 +83,7 @@ public static class TeamNominationsOptions
                 return;
 
             SetCached(teamId, ParseEnabled(doc.Fields));
+            TeamPollOptions.SetCached(teamId, TeamPollOptions.Parse(doc.Fields));
         }
         catch (Exception ex)
         {
@@ -100,7 +101,9 @@ public static class TeamNominationsOptions
         SetCached(teamId, enabled);
         DetailsCloudSync.MarkLocalEdit(CloudDocName, teamId);
 
-        var fields = new Dictionary<string, string> { [FieldName] = enabled ? "true" : "false" };
+        // Both settings: the SDK fallback replaces the whole settings doc (polls switch included).
+        var fields = TeamPollOptions.SettingsFields(teamId);
+        fields[FieldName] = enabled ? "true" : "false";
         var svc = DetailsCloudSync.Service;
         if (svc is null) return false;
         try

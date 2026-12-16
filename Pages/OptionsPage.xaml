@@ -38,6 +38,20 @@
                 </VerticalStackLayout>
             </Border>
 
+            <!-- Polls (specs/polls.md): per-team, Admin-only. Hidden on local teams. -->
+            <Border x:Name="PollsOptionsCard" Style="{StaticResource PvCard}" IsVisible="False">
+                <VerticalStackLayout Spacing="8">
+                    <Label Style="{StaticResource PvCardTitle}" Text="Polls"/>
+                    <Label Style="{StaticResource PvCaption}"
+                           Text="Admins can always create polls in Chat. When on, members can create Yes/No polls too (team sheet polls stay Admin-only)."/>
+                    <HorizontalStackLayout Spacing="12" VerticalOptions="Center">
+                        <Label Style="{StaticResource PvAccentText}" x:Name="PollsStateLabel" Text="OFF" VerticalOptions="Center" WidthRequest="48"/>
+                        <Switch Style="{StaticResource PvSwitch}" x:Name="PollsSwitch" IsToggled="False" Toggled="OnPollsToggled" HorizontalOptions="Start" VerticalOptions="Center"/>
+                    </HorizontalStackLayout>
+                    <Label Style="{StaticResource PvCaption}" x:Name="PollsReadOnlyHint" Text="Only Admins can change this." IsVisible="False"/>
+                </VerticalStackLayout>
+            </Border>
+
             <!-- Rotation Basis — who is selected for the next rotate -->
             <Border Style="{StaticResource PvCard}">
                 <VerticalStackLayout Spacing="8">

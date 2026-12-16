@@ -1,5 +1,5 @@
 const { onDocumentCreated, onDocumentWritten, onDocumentDeleted } = require('firebase-functions/v2/firestore');
-const { onCall, HttpsError } = require('firebase-functions/v2/https');
+const { onCall, onRequest, HttpsError } = require('firebase-functions/v2/https');
 const { onSchedule } = require('firebase-functions/v2/scheduler');
 const { initializeApp } = require('firebase-admin/app');
 const { setGlobalOptions } = require('firebase-functions/v2');
@@ -146,10 +146,25 @@ exports.sendChatNotification = onDocumentCreated('teams/{teamId}/messages/{messa
             return null;
         }
 
-        const title = isBroadcast ? '📣 TurfTimer' : `💬 ${teamName}`;
-        const body = (isBroadcast
+        // Polls (specs/polls.md): the pointer ('poll') and reminder ('poll_reminder') messages carry the push.
+        let pollPush = null;
+        if (message.kind === 'poll' || message.kind === 'poll_reminder') {
+            let question = '';
+            try {
+                const pollSnap = await db.collection('teams').doc(teamId).collection('polls')
+                    .doc(String(message.pollId || 'none')).get();
+                question = pollSnap.exists ? String(pollSnap.get('question') || '') : '';
+            } catch (err) {
+                console.warn('[sendChatNotification] poll read failed:', err.message);
+            }
+            pollPush = require('./polls').pushFor(message, teamName, question);
+        }
+
+        const title = pollPush ? pollPush.title : (isBroadcast ? '📣 TurfTimer' : `💬 ${teamName}`);
+        const body = pollPush ? pollPush.body : (isBroadcast
             ? String(message.title || textPreview)
             : `${senderLabel}: ${textPreview}`).substring(0, 180);
+        const pushType = pollPush ? 'poll' : 'chat_message';
 
         // FCM multicast (max 500 tokens per call).
         //
@@ -162,7 +177,8 @@ exports.sendChatNotification = onDocumentCreated('teams/{teamId}/messages/{messa
             data: {
                 teamId: String(teamId),
                 messageId: String(messageId),
-                type: 'chat_message',
+                type: pushType,
+                pollId: String(message.pollId || ''),
                 title: String(title),
                 body: String(body)
             },
@@ -194,7 +210,7 @@ exports.sendChatNotification = onDocumentCreated('teams/{teamId}/messages/{messa
                     // (needed for Multi-Chat Team Chat Identifier unread flags).
                     teamId: String(teamId),
                     messageId: String(messageId),
-                    type: 'chat_message'
+                    type: pushType
                 }
             }
         });
@@ -939,4 +955,56 @@ exports.sendBroadcast = onCall({ timeoutSeconds: 300 }, async (request) => {
         console.error('[sendBroadcast]', err);
         throw new HttpsError('internal', 'Broadcast failed.');
     }
+});
+
+
+// ── Polls (specs/polls.md) ──────────────────────────────────────────────────────────────────────
+// onPollWritten: logs a poll's final results into teams/{t}/pollLog/{season} when it closes (or is deleted
+// while open with answers), and keeps its Cloud Tasks deadline task in step (create / edit / close /
+// reopen / delete). closePollAtDeadline: the task target; closes that one poll if it is still open.
+
+const polls = require('./polls');
+const pollTasks = require('./pollTasks');
+
+exports.onPollWritten = onDocumentWritten(
+    { document: 'teams/{teamId}/polls/{pollId}', retry: true },
+    async (event) => {
+        // Don't retry forever: give up on events older than an hour.
+        if (event.time && Date.now() - Date.parse(event.time) > 3600 * 1000) {
+            console.warn('[polls] dropping stale event', event.id);
+            return;
+        }
+        const { teamId, pollId } = event.params;
+        const before = event.data && event.data.before && event.data.before.exists ? event.data.before.data() : null;
+        const after = event.data && event.data.after && event.data.after.exists ? event.data.after.data() : null;
+        await polls.handlePollWrite(getFirestore(), teamId, pollId, before, after, Date.now(),
+            { api: pollTasks.tasksApi(), Timestamp, FieldValue });
+    }
+);
+
+exports.closePollAtDeadline = onRequest({ invoker: 'public' }, async (req, res) => {
+    if (req.method !== 'POST') {
+        res.status(405).send('POST only');
+        return;
+    }
+    if (!(await pollTasks.verifyTaskRequest(req))) {
+        res.status(403).send('forbidden');
+        return;
+    }
+    const body = typeof req.body === 'object' && req.body ? req.body : {};
+    if (!polls.validTaskBody(body)) {
+        res.status(400).send('bad request');
+        return;
+    }
+    const db = getFirestore();
+    const outcome = await polls.closeAtDeadline(db, body, Date.now(), { Timestamp, FieldValue });
+    if (outcome === 'hop') {
+        // Deadline more than 30 days out: queue the next hop and remember it.
+        const scheduleMs = Math.min(body.closesAtMs, Date.now() + polls.MAX_TASK_AHEAD_MS);
+        const name = await pollTasks.tasksApi().enqueue({ ...body, scheduleMs });
+        const ref = db.collection('teams').doc(body.teamId).collection('polls').doc(body.pollId);
+        await polls.storeTaskState(ref, { closeTaskName: name, closeTaskState: 'scheduled' });
+    }
+    console.log('[closePollAtDeadline]', body.teamId, body.pollId, outcome);
+    res.status(200).json({ outcome });
 });
