@@ -290,7 +290,13 @@ async function handlePollWrite(db, teamId, pollId, before, after, nowMs, deps) {
   const { Timestamp, FieldValue } = deps;
   const decision = logDecision(before, after, nowMs);
   let logged = null;
-  if (decision) {
+  let skipped = null;
+  if (decision && !after) {
+    // Team being deleted (owner cleanup deletes polls, then pollLog, then metadata): don't recreate the log.
+    const meta = await db.doc('teams/' + teamId + '/metadata/info').get();
+    if (!meta.exists) skipped = 'team-deleted';
+  }
+  if (decision && !skipped) {
     const memberCount = decision.poll.kind === 'general' ? await teamMemberCount(db, teamId) : null;
     const entry = buildLogEntry(pollId, decision.poll, {
       closedReason: decision.closedReason,
@@ -305,7 +311,7 @@ async function handlePollWrite(db, teamId, pollId, before, after, nowMs, deps) {
     const ref = db.collection('teams').doc(teamId).collection('polls').doc(pollId);
     await applyTaskPlan(ref, teamId, pollId, plan, deps);
   }
-  return { logged, plan };
+  return { logged, plan, skipped };
 }
 
 module.exports = {

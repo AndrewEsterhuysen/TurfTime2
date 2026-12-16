@@ -1024,7 +1024,7 @@ service cloud.firestore {
     }
 
     function pollRosterOk(d) {
-      return d.roster is list && d.roster.size() > 0 && d.roster.size() <= 20
+      return d.roster is list && d.roster.size() > 0 && d.roster.size() <= 30
         && d.rosterKeys is list && d.rosterKeys.size() == d.roster.size();
     }
 
@@ -1161,7 +1161,8 @@ service cloud.firestore {
     function pollMessageOk(teamId, messageId) {
       let d = request.resource.data;
       let pid = d.get('pollId', '');
-      return isTeamMember(teamId)
+      return d.get('kind', '') in ['poll', 'poll_reminder']
+        && (isTeamMember(teamId) || clubFullControl(teamId))
         && d.keys().hasOnly(['text', 'userId', 'senderName', 'timestamp', 'kind', 'pollId', 'pollKind'])
         && d.userId == request.auth.uid
         && d.text is string && d.text.size() > 0 && d.text.size() <= 500

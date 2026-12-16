@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Console checks for Polls: REST parse, commit bodies (server time transforms, field paths), tallies/groups, card rules, device state, season log + report HTML. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../Helpers/Polls.cs;../../Helpers/PollReport.cs;../../Helpers/ChatBroadcast.cs;../../Helpers/ChatMessageParser.cs;../../Services/IChatService.cs;../../Services/IChatImageProcessor.cs;../../Services/IChatImageCache.cs" />
+  </ItemGroup>
+</Project>

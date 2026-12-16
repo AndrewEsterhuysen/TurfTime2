@@ -122,8 +122,9 @@ test('paused team: no create, no read; non-members cannot read', async () => {
   await assertFails(getDoc(pref('stranger', 'p9')));
 });
 
-test('club admin with full control can create a poll on that team (no pointer: not a member)', async () => {
+test('club admin with full control can create a poll on that team, with its pointer', async () => {
   await assertSucceeds(create('cadmin', 'pc', 'general', {}, TC, false));
+  await assertSucceeds(create('cadmin', 'pc2', 'teamSheet', {}, TC, true));
   await assertFails(create('mum', 'pd', 'general', {}, TC, false));
 });
 
@@ -326,4 +327,14 @@ test('onPollWritten core: task on create, log + task delete on close, delete wit
   const log2 = (await adb.doc('teams/' + T + '/pollLog/' + polls.seasonOf(NOW)).get()).data();
   assert.equal(log2.entries.w2.closedReason, 'deleted');
   assert.ok(log2.entries.w1);
+});
+
+test('onPollWritten core: a poll deleted during team deletion does not recreate the season log', async () => {
+  const api = fakeApi();
+  const open = { kind: 'general', question: 'Q', options: ['yes', 'no'], status: 'open', createdAt: AdminTs.fromMillis(NOW - H), votes: { dad: { answer: 'no', name: 'Dad', at: AdminTs.fromMillis(NOW) } } };
+  await adb.doc('teams/' + T + '/metadata/info').delete();
+  const res = await polls.handlePollWrite(adb, T, 'gone1', open, null, NOW, deps(api));
+  assert.equal(res.skipped, 'team-deleted');
+  assert.equal(res.logged, null);
+  assert.equal((await adb.doc('teams/' + T + '/pollLog/' + polls.seasonOf(NOW)).get()).exists, false);
 });
