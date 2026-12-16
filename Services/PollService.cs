@@ -75,7 +75,7 @@ public sealed class PollService : IPollService
             FirestoreUsageMeter.SetFlag("watchingPoll", true);
             // Change signal only: nested maps from the SDK are unreliable on device, so each change reloads via REST.
             return _db.GetDocument($"teams/{teamId}/polls/{pollId}").AddSnapshotListener<Dictionary<string, object>>(
-                _ =>
+                snap =>
                 {
                     FirestoreUsageMeter.RecordListener("Poll");
                     _ = Task.Run(DeliverAsync);
