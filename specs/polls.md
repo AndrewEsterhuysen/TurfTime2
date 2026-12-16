@@ -65,7 +65,10 @@ Custom answer options (e.g. "Pizza / Burgers / Salad") are a **later extension o
    a deadline and a note, and send it. Everyone gets a push.
 2. As a creator I can see results: counts, a list grouped by answer, who answered, and (team sheet) which players
    have no answer yet.
-3. As a creator I can send a reminder push, close, reopen or delete my poll.
+3. As a creator I can send a reminder push, reopen or delete my poll.
+3a. As the creator (or a team admin) I can **close the poll at any time**, for example once I have enough
+    answers, even before the deadline. Members then can't answer any more, the result is logged straight away, and the
+    deadline task is cancelled.
 4. As a creator I can answer on someone's behalf in a team-sheet poll (for example a parent who phoned).
 
 **Member**
@@ -113,7 +116,7 @@ Ava         [ Yes ] [ No ] [ Maybe ✔ ]   Maybe · Gran Jo
 Ben         [ Yes ] [ No ] [ Maybe ]     –
 … whole team sheet (skipping unnamed default "#NN Player" slots)
 [ Show fewer ▴ ]     [ Results ]
-Creator: [ Close ]
+Creator/Admin: [ Close poll ]
 ```
 - Remembered players are listed first, then the rest in team-sheet order.
 - Answering for a player in the expanded list adds that player to this user's remembered list.
@@ -125,9 +128,17 @@ POLL · Coach Andrew
 Are we meeting for a team lunch after?
 [ Yes ✔ ]  [ No ]
 Yes 8 · No 3          [ Results ]
+Creator/Admin: [ Close poll ]
 ```
 - One tap votes; the chosen option is highlighted. Tapping another option changes the vote (one write).
 - Counts are visible on the card to everyone (see open question 4 on hiding results until voting).
+
+**Closing early (creator or team admin, any time):** while a poll is open, the creator and team admins see a
+**Close poll** button on the card (both kinds, collapsed and expanded) and on the results view. Tapping it asks
+"Close this poll now? Members won't be able to answer any more." with **Close** / **Cancel**. On confirm the app sets
+`status: 'closed'`, `closedAt` and `closedReason: 'manual'` (one write). The server then logs the final result
+straight away (§12.4) and deletes the deadline task (§12.4a). Members see "Closed" on the card; answers stay visible.
+The creator or an admin can **Reopen** it later from the results view.
 
 **Closed / past deadline:** buttons are disabled, the card says "Closed", results stay visible. The card stays until
 7 days after creation (or after the context date, if later), or until it is deleted. A member can swipe it away on
@@ -152,7 +163,8 @@ polls (§6).
 - **Team sheet:** grouped lists Yes / No / Maybe / No answer. Each row: player, "answered by {name}", time. Tap a
   row to see the short history (last 5 changes, phase 2).
 - **General poll:** grouped lists Yes / No (/ Maybe). Each row: member display name, time.
-- Creator buttons: **Remind** (§8), **Close** / **Reopen**, **Delete**.
+- Creator/admin buttons: **Remind** (§8), **Close poll** (with the confirm above, any time while open), **Reopen**
+  (when closed), **Delete**.
 - Reads the poll document once when opened and listens to it only while the page is on screen.
 
 ## 5. Firestore data model
@@ -176,6 +188,9 @@ Team-sheet poll:
   "updatedAt": "<server time>",
   "closedAt": null,
   "closedReason": null,
+  "closeTaskName": "projects/turf-timer/locations/us-central1/queues/poll-deadlines/tasks/poll-…",
+  "closeTaskFor": "2026-12-17T09:00:00Z",
+  "closeTaskState": "scheduled",
   "messageId": "poll_k3Jd…",
   "reminderCount": 0,
   "lastReminderAt": null,
@@ -221,6 +236,8 @@ General poll:
   responder. `history[key]` keeps the last 5 entries (phase 2).
 - **General poll vote key:** the member's uid, so one vote per member is naturally enforced; a new vote overwrites.
 - `closedReason`: `manual` or `deadline`; set when the poll closes (used by the season log, §12).
+- `closeTaskName`, `closeTaskFor`, `closeTaskState` (`scheduled` / `failed`): the Cloud Tasks deadline task (§12.4a).
+  Written only by the server.
 - Size: a team sheet of 16 with answers and history is well under 20 KB.
 
 ### 5.2 Team sheet: snapshot at creation (chosen) vs live roster
@@ -415,7 +432,7 @@ Notes:
 - **Who gets the reminder:** all members. For team-sheet polls, without fixed links we can't tell which account
   belongs to an unanswered player. For general polls, skipping members who voted is possible server-side (the
   votes map is keyed by uid) — optional later.
-- **Deadline reminder:** no scheduled server job. A member's device may schedule a local notification before
+- **Deadline reminder:** no server job. A member's device may schedule a local notification before
   `closesAt` if they haven't answered, using the `MatchReminderService` approach. No server reads.
 - Answers and votes send **no push**.
 
@@ -534,7 +551,7 @@ simpler than measuring bytes, and the margin covers unusually large entries.)
 
 | | Closer's app, same batch as close | Server trigger (chosen) |
 |---|---|---|
-| Deadline close | Nobody closes it; no app is running at `closesAt`. Would need a scheduled job anyway, or the entry would be missing until someone taps Close. | A scheduled job closes expired polls; the trigger logs them. |
+| Deadline close | Nobody closes it; no app is running at `closesAt`. Would need a scheduled job anyway, or the entry would be missing until someone taps Close. | A Cloud Tasks task for that poll closes it at the deadline; the trigger logs it. |
 | Deleted poll | Works only if the deleting app remembers to append in the same batch. | `onDocumentDeleted` logs it. |
 | Old app versions / MCP | An older app that can't write the log would close without logging. | Always logged, whatever closed it. |
 | Tampering | Clients could write entries; rules would have to re-check every field. | Only the Admin SDK writes; clients can't forge entries. |
@@ -546,14 +563,96 @@ Functions (new `functions/pollLog.js`, pure builder shared with tests):
   `closed`, build the entry from the poll document (after-image, no extra read) and write `entries.{pollId}`.
 - `logPollOnDelete` = `onDocumentDeleted('teams/{teamId}/polls/{pollId}')`: if the poll had answers or votes, log it
   with `closedReason: "deleted"`.
-- `closeExpiredPolls` = `onSchedule` (every hour): collection-group query `polls` where `status == 'open'` and
-  `closesAt <= now`, set `status: 'closed'`, `closedAt`, `closedReason: 'deadline'`. Reads only the polls it closes
-  (plus the query), so an hour with nothing due costs about 1 read. Needs a collection-group index on
-  `status` + `closesAt` (`firestore.indexes.json`). Deadline entries can appear up to an hour after `closesAt`; the
-  app already treats the poll as closed for answers at `closesAt`.
+- Deadline close: one Cloud Tasks task per poll with a deadline (§12.4a). No scheduled job.
 - Write path: read the current part doc (1 read) to check the entry count and rollover, then `set(..., { merge: true })`
   with the field path `entries.{pollId}` so other entries are untouched.
 - Re-delivery: if `entries.{pollId}` already exists with the same `closedAt`, do nothing.
+
+### 12.4a Deadline close with Cloud Tasks
+
+One task per poll with a deadline; nothing runs when no deadline is due.
+
+**Flow**
+
+1. **Create:** when a poll with `closesAt` is created, the server trigger `schedulePollClose`
+   (`onDocumentCreated('teams/{teamId}/polls/{pollId}')`, in `functions/pollTasks.js`) enqueues one Cloud Tasks task
+   scheduled for `closesAt`. It stores the task name in `closeTaskName` and the deadline it was made for in
+   `closeTaskFor` on the poll doc (Admin SDK write; clients can't set these fields).
+2. **Fire:** at `closesAt`, Cloud Tasks sends an HTTP POST to `closePollAtDeadline` with `{ teamId, pollId, closesAt }`.
+   The handler runs a transaction: if the poll is still `open` and its `closesAt` equals the task's `closesAt` and
+   `closesAt <= now`, it sets `status: 'closed'`, `closedAt` = `closesAt`, `closedReason: 'deadline'`. The existing
+   `logPollOnWrite` trigger then writes the log entry. Otherwise it does nothing and returns 200.
+3. **Deadline edited:** the `onDocumentUpdated` part of `schedulePollClose` sees `closesAt` change on an open poll,
+   deletes the old task (ignore "not found") and enqueues a new one for the new deadline. If the deadline is removed,
+   it only deletes the old task.
+4. **Closed early, deleted or reopened:**
+   - Closed early by the creator or an admin: the update trigger deletes the task. If the delete fails, the task fires
+     later and the handler sees `closed` and does nothing.
+   - Deleted: the delete trigger deletes the task; a leftover task finds no poll and does nothing.
+   - Reopened: if the poll has a future `closesAt`, a new task is enqueued. If the old deadline has passed, the app
+     asks the creator to pick a new deadline (or none) when reopening.
+   - Reopened with a deadline still in the future: new task. Answers are accepted again until then.
+
+**Cloud Tasks limit:** a task can be scheduled at most **30 days** ahead. If `closesAt` is more than 30 days away,
+the task is scheduled for 29 days later as a "hop": when it fires, the poll is still open and the deadline is in the
+future, so the handler enqueues the next hop instead of closing. Poll deadlines are normally days away, so hops are rare.
+
+**Queue setup (project `turf-timer`), one-off, needs Andrew's OK like any deploy:**
+
+```
+gcloud services enable cloudtasks.googleapis.com --project turf-timer
+gcloud tasks queues create poll-deadlines --location us-central1 --project turf-timer \
+  --max-attempts 8 --min-backoff 10s --max-backoff 3600s --max-doublings 5 --max-retry-duration 86400s
+```
+
+- **Region `us-central1`**, the same as the existing functions (`sendBroadcast` and the Firestore triggers).
+  `turftimer-mcp` runs on Cloud Run in `australia-southeast1`, but it doesn't take part in polls.
+- Retry: up to 8 attempts over at most 24 hours, backoff 10 s to 1 hour. After that the task is dropped and the
+  fallback below applies.
+
+**Auth**
+
+- A dedicated service account, e.g. `poll-tasks@turf-timer.iam.gserviceaccount.com`, used only for this.
+- Each task carries an **OIDC token** for that service account, with the function URL as the audience.
+- `closePollAtDeadline` (`onRequest`, `invoker: 'private'` or public with its own check) verifies the token with
+  `google-auth-library`: valid signature, audience = its URL, and email = the poll-tasks service account. Anything
+  else gets 401/403.
+- The functions' runtime service account needs `roles/cloudtasks.enqueuer`, and `roles/iam.serviceAccountUser` on the
+  poll-tasks account so it can attach the OIDC token. Cloud Tasks needs permission to call the function.
+- The handler also checks that `teamId`/`pollId` are well-formed and that the poll's stored `closeTaskName` matches
+  (or is empty after a failed store); a stale task for an old deadline is ignored because `closesAt` won't match.
+
+**Idempotency**
+
+- Closing is a transaction that only changes an `open` poll, so a task delivered twice closes it once.
+- The log entry is keyed by `pollId` in the season log map, so logging twice replaces the same entry.
+- Enqueue uses a task name derived from team, poll and deadline (e.g. `poll-{teamId}-{pollId}-{closesAtMs}`), so a
+  retried enqueue of the same deadline fails with "already exists", which is treated as success.
+
+**If enqueue fails**
+
+- The trigger retries (Firestore triggers with `retry: true`) for a while.
+- The poll records `closeTaskState: 'failed'` if it still couldn't enqueue.
+- **Fallback:** the poll still stops accepting answers at `closesAt`, because the rules reject writes after the
+  deadline. It is then closed (status `closed`, `closedReason: 'deadline'`) and logged when the creator or an admin
+  **closes it**, or the next time the creator or an admin **opens the poll or its results**. Their app writes the
+  close (allowed by the creator/admin update rule). Until then the card shows "Closed" because the deadline passed.
+- The same fallback covers a dropped task after all retries.
+
+**Cost and free tier**
+
+- Cloud Tasks: the first **1 million operations per month are free**. One poll with a deadline uses about 2–4
+  operations (enqueue, dispatch, maybe a delete or a re-enqueue). Even 1,000 deadline polls a month is far below the
+  free tier.
+- Firestore: enqueue stores the task name (1 server write). Firing reads and writes one poll (1 read, 1 write), then
+  the log trigger as before. **No periodic reads.**
+- Deadline entries appear within seconds to a minute of `closesAt`.
+
+**Where it fits**
+
+- All in `functions/` (Node 22, v2): `pollTasks.js` (enqueue, delete, hops), `closePollAtDeadline` HTTP function, and
+  `pollLog.js` (log triggers). Adds `@google-cloud/tasks` and `google-auth-library` to `functions/package.json`.
+- No change to `turftimer-mcp` (Cloud Run). If MCP later gets poll tools, the same triggers handle tasks and logging.
 
 ### 12.5 Rules for the log
 
@@ -622,7 +721,9 @@ Computed on the device from the season log already loaded, so **no extra reads**
   (same `pollId` key) with the new final results and `closedAt` (open question 11).
 - **Poll closed with no answers:** logged anyway for manual close (shows zero answers); a deleted poll with no
   answers is not logged.
-- **Deadline with no scheduled run (function outage):** the next hourly run closes and logs it.
+- **Deadline task fails or was never enqueued:** answers are still blocked at `closesAt` by rules; the poll is closed
+  and logged when the creator or an admin closes it or next opens it (§12.4a fallback).
+- **Closed early:** logged immediately; the deadline task is deleted, or does nothing if it still fires.
 - **Trigger failure:** Cloud Functions v2 retries can be enabled (`retry: true`) for the log triggers; idempotent keys
   make retries safe.
 - **Paused team:** members can't read the log while paused (same as other team data); the server still logs closes.
@@ -653,13 +754,15 @@ Estimate per team per poll (12 member devices):
 | Reminder | ≈ 14 | 2 |
 | Results opened by creator | 1 | 0 |
 | **Season log** (§12): close trigger reads current log part, writes entry | 1–2 (server) | 1 (server) |
-| Deadline close: hourly job (only polls that are due) + status write | ≈ 1 per closed poll | 1 |
+| Deadline: enqueue task at create (store task name) | 0 | 1 (server) |
+| Deadline: task fires, closes the poll | 1 (server) | 1 (server) |
+| Deadline: Cloud Tasks operations | ≈ 2–4 per deadline poll (free tier: first 1M a month) | — |
 | Delete with answers: delete trigger logs it | 1–2 (server) | 1 (server) |
 | Reports → Polls opened | 1 per device (season log; +1 per rollover part) | 0 |
 
 Total ≈ 70–90 reads and ≈ 16 writes per poll while it is open, plus **about 2–3 server reads and 2 server writes**
 to close and log it, and **1 read per device** each time Reports → Polls is opened. Inactive or backgrounded apps
-add **0**. The hourly deadline job costs about 1 read per run when nothing is due (≈ 24 reads a day in total).
+add **0**. There are no periodic reads: deadlines are handled by one Cloud Tasks task per poll.
 
 ## 14. Edge cases
 
@@ -699,9 +802,16 @@ add **0**. The hourly deadline job costs about 1 read per run when nothing is du
 - Functions (`functions/test/pollLog.test.js`): entry built correctly for team-sheet and general polls (fields, counts,
   `none` players, turnout); manual close, deadline close and delete-with-answers each add one entry; delete with no
   answers adds none; running the trigger twice gives one entry; reopen + close updates the same entry; rollover to
-  `{season}_2` at 350 entries; hourly job closes only polls past `closesAt`.
+  `{season}_2` at 350 entries.
+- Cloud Tasks (`functions/test/pollTasks.test.js`, mocked Tasks client): create with deadline enqueues one task and
+  stores its name; create without deadline enqueues none; deadline edited deletes the old task and enqueues a new one;
+  early close, delete and reopen delete the task; reopen with a future deadline enqueues a new one; deadline more than
+  30 days away creates a hop; enqueue failure sets `closeTaskState: 'failed'` and retries.
+- `closePollAtDeadline`: rejects missing, invalid or wrong-service-account OIDC tokens; closes an open poll past its
+  deadline once; no-op for closed, deleted, reopened or changed-deadline polls; duplicate delivery closes once.
 - Rules: member can read `pollLog`; member, creator and admin client writes rejected; admin can delete a season log;
-  deleting a poll leaves its entry; paused team can't read.
+  deleting a poll leaves its entry; paused team can't read; clients can't write `closeTaskName` / `closeTaskFor` /
+  `closeTaskState`; creator and team admin can close an open poll at any time.
 
 **App unit tests (new `tests/PollTests`, pure helpers)**
 - Card state for both kinds; remembered players first; closed/deadline state; latest answer and responder name.
@@ -716,6 +826,8 @@ add **0**. The hourly deadline job costs about 1 read per run when nothing is du
   mum Yes then dad No shows dad's answer and name; answer for a visiting friend's child.
 - General: vote, change vote, withdraw; counts update on another phone with Chat open.
 - Reminder and rate limit, close/reopen, delete, deadline.
+- Creator closes early from the card and from results (confirm shown); members can no longer answer; entry appears in
+  Reports → Polls straight away; task gone from the queue. Deadline poll closes within about a minute of its deadline.
 - Confirm roster, Field View and nominations are unchanged after polls.
 - Offline answer then reconnect; paused team hides the card; local team shows nothing.
 - Leave Chat and background the app: no listener stays open (`FirestoreUsageMeter`).
@@ -731,11 +843,12 @@ add **0**. The hourly deadline job costs about 1 read per run when nothing is du
 |---|---|---|
 | 1 | Data model, rules + emulator tests, `sendChatNotification` branches, pointer messages, Chat card for both kinds, team-sheet snapshot, remembered players, create page | 4–6 days |
 | 2 | Results page, close/reopen/delete, reminder with rate limit, history (team sheet), local deadline reminder, optional members-create setting, team delete cleanup, Help text | 2–3 days |
-| 3 | Season poll log: log triggers, hourly deadline close, index, rules, Reports → Polls list and detail in match-report format, email options, tests | 3–4 days |
+| 3 | Season poll log: log triggers, Cloud Tasks deadline close (queue, service account, HTTP handler, fallback), rules, Reports → Polls list and detail in match-report format, email options, tests | 4–5 days |
 | 4 | TestFlight build, Andrew tests, then ask before rules/functions deploy and merge | 1 day |
 | Later | Season totals and analysis, custom answer options, targeted reminders for general polls, remembered players synced across devices | — |
 
-Total ≈ 10–14 days. Deploy order when approved: rules and indexes → functions → app. Old apps show the fallback text meanwhile.
+Total ≈ 11–15 days. Deploy order when approved: rules → Cloud Tasks API, queue and service account → functions → app.
+Each needs Andrew's OK. Old apps show the fallback text meanwhile.
 
 ## 17. Open questions for Andrew
 
@@ -756,4 +869,6 @@ Total ≈ 10–14 days. Deploy order when approved: rules and indexes → functi
 13. **Who sees Polls in Reports:** all team members (proposed, same as match reports), or admins only? This matters
     for general-poll voter names.
 14. **Season key:** calendar year of the close date (proposed), or the club season if it differs?
-15. **Deadline logging delay:** is up to one hour after the deadline acceptable for the entry to appear (hourly job)?
+15. **Early close:** should team admins be able to close a poll created by a member (if members can create general
+    polls), or only the creator? Proposed: creator and team admins.
+16. **Queue region:** `us-central1` next to the functions (proposed), or `australia-southeast1` next to `turftimer-mcp`?
