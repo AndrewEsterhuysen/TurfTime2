@@ -54,7 +54,7 @@ Check(PollLogic.Tally(gen).None is null && PollLogic.Groups(gen).Count == 2, "ge
 
 // --- card rules ---
 Check(PollLogic.HasAnswered(p, "dad") && !PollLogic.HasAnswered(p, "gran") && PollLogic.CanHide(p, "mum"), "answered by uid (team sheet)");
-Check(PollLogic.HasAnswered(gen, "u1") && !PollLogic.CanHide(gen, "u3"), "hide only after answering (general)");
+Check(PollLogic.HasAnswered(gen, "u1") && PollLogic.CanHide(gen, "u3"), "hide allowed before answering (reversible, general)");
 Check(PollLogic.CanManage(gen, "mum", false) && PollLogic.CanManage(gen, "x", true) && !PollLogic.CanManage(gen, "x", false), "creator or admin manages");
 Check(!PollLogic.CanRemind(p, now) && PollLogic.CanRemind(p, now.AddMinutes(31)), "reminders at most once an hour");
 var closed = new Poll { Status = "closed", ClosedAt = now.AddDays(-6.9) };
@@ -134,6 +134,29 @@ Check(watch.SequenceEqual(new[] { "B", "A" }), "watch: newest first, skips hidde
 Check(ds.PollsToWatch("t1", Array.Empty<(string, DateTimeOffset?)>()).SequenceEqual(new[] { "B", "A" }), "watch: known polls remembered after pointers scroll out");
 ds.Forget("t1", "B");
 Check(ds.PollsToWatch("t1", Array.Empty<(string, DateTimeOffset?)>()).SequenceEqual(new[] { "A" }), "forget drops a poll");
+
+// --- hidden polls bar: list + unhide (build 101) ---
+ds.Hide("t1", "A");
+ds.Hide("t2", "B");
+Check(ds.HiddenPolls("t1").SequenceEqual(new[] { "P1", "A" }) && ds.HiddenPolls("t2").SequenceEqual(new[] { "B" }), "hidden list per team");
+Check(ds.HiddenPollsInChat("t1", new[] { "B", "A", "P1", "A", "" }).SequenceEqual(new[] { "A", "P1" }), "hidden in chat: hidden ids among loaded pointers, newest first, distinct");
+Check(ds.HiddenPollsInChat("t1", new[] { "Z" }).Count == 0, "hidden poll no longer in chat is not listed");
+ds.Unhide("t1", "A");
+Check(!ds.IsHidden("t1", "A") && ds.IsHidden("t1", "P1"), "unhide one poll only");
+ds.Unhide("t1", "not-hidden");
+Check(ds.IsHidden("t1", "P1"), "unhide of a visible poll changes nothing");
+ds.Hide("t1", "C");
+ds.UnhideAll("t1", new[] { "P1", "C", "B" });
+Check(ds.HiddenPolls("t1").Count == 0 && ds.IsHidden("t2", "B"), "unhide all clears this team only");
+var reopened = new PollDeviceState(store);
+Check(!reopened.IsHidden("t1", "P1"), "unhide is persisted");
+var legacy = new MemStore();
+legacy.Set("poll_hidden_t9", "[\"L1\"]");
+var lds = new PollDeviceState(legacy);
+Check(lds.HiddenPollsInChat("t9", new[] { "L1" }).SequenceEqual(new[] { "L1" }), "polls hidden by build 100 are listed");
+lds.UnhideAll("t9", lds.HiddenPollsInChat("t9", new[] { "L1" }));
+Check(!lds.IsHidden("t9", "L1"), "polls hidden by build 100 can be shown again");
+Check(ds.PollsToWatch("t1", new[] { ("P1", (DateTimeOffset?)now) }).Contains("P1"), "unhidden poll is watched again");
 
 // --- season log + report ---
 var log = """

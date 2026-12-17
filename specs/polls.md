@@ -141,8 +141,9 @@ straight away (§12.4) and deletes the deadline task (§12.4a). Members see "Clo
 The creator or an admin can **Reopen** it later from the results view.
 
 **Closed / past deadline:** buttons are disabled, the card says "Closed", results stay visible. The card stays until
-7 days after creation (or after the context date, if later), or until it is deleted. A member can swipe it away on
-their own device after answering (remembered per team on the device, like broadcast closing).
+7 days after creation (or after the context date, if later), or until it is deleted. A member can hide it on
+their own device, even before answering (remembered per team on the device, like broadcast closing). Hidden
+polls appear in a slim "📊 N hidden polls · Show" bar at the top of Chat; Show brings them back (no extra reads).
 
 **Create entry point:** a "New poll" button in the Chat header (or in the card area), shown to whoever may create
 polls (§6).

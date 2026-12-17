@@ -88,7 +88,40 @@ public partial class ChatPage
 			_expandedPolls.Clear();
 			PollCardsHost.Children.Clear();
 			PollCardsScroll.IsVisible = false;
+			_hiddenPollIds.Clear();
+			HiddenPollsBar.IsVisible = false;
 		}
+	}
+
+	private readonly List<string> _hiddenPollIds = new();
+
+	/// <summary>
+	/// Slim bar for polls hidden on this device. Uses the poll pointer messages Chat already loaded and the local
+	/// hidden list, so hidden polls are never listened to (no extra reads). Polls hidden in earlier builds
+	/// (poll_hidden_<teamId>) show up here too.
+	/// </summary>
+	private void UpdateHiddenPollsBar(string team, List<(string PollId, DateTimeOffset? At)> pointers)
+	{
+		_hiddenPollIds.Clear();
+		var newestFirst = pointers.OrderByDescending(p => p.At ?? DateTimeOffset.MinValue).Select(p => p.PollId);
+		_hiddenPollIds.AddRange(_pollState.HiddenPollsInChat(team, newestFirst));
+		var n = _hiddenPollIds.Count;
+		HiddenPollsLabel.Text = n == 1 ? "\U0001F4CA 1 hidden poll" : $"\U0001F4CA {n} hidden polls";
+		HiddenPollsBar.IsVisible = n > 0;
+	}
+
+	private void OnShowHiddenPollsClicked(object? sender, EventArgs e) => ShowHiddenPolls();
+
+	private void OnShowHiddenPollsTapped(object? sender, TappedEventArgs e) => ShowHiddenPolls();
+
+	private void ShowHiddenPolls()
+	{
+		if (_hiddenPollIds.Count == 0 || string.IsNullOrEmpty(_pollTeamId)) return;
+		_pollState.UnhideAll(_pollTeamId, _hiddenPollIds.ToList());
+		_hiddenPollIds.Clear();
+		HiddenPollsBar.IsVisible = false;
+		// The cards come back and resume watching; a deleted or long-closed poll is dropped by OnPollUpdate.
+		UpdatePollCards();
 	}
 
 	/// <summary>Called from RebuildList: decide which polls to watch from the loaded messages and redraw the cards.</summary>
@@ -111,6 +144,7 @@ public partial class ChatPage
 			.Select(m => (PollId: PollLogic.PollIdFromAnyMessageId(m.Id) ?? "", At: m.Timestamp))
 			.ToList();
 		_pollOrder = _pollState.PollsToWatch(team, pointers, MaxWatchedPolls);
+		UpdateHiddenPollsBar(team, pointers);
 
 		foreach (var id in _pollWatches.Keys.Where(id => !_pollOrder.Contains(id)).ToList())
 		{
@@ -336,13 +370,13 @@ public partial class ChatPage
 		if (!_pollCardsSizeHooked)
 		{
 			_pollCardsSizeHooked = true;
-			foreach (var v in new View[] { BroadcastCard, PinnedBar, ReplyBar, TeamChatStripScroll })
+			foreach (var v in new View[] { BroadcastCard, HiddenPollsBar, PinnedBar, ReplyBar, TeamChatStripScroll })
 				v.SizeChanged += (_, _) => UpdatePollCardsMaxHeight();
 		}
 		var h = RootGrid.Height - RootGrid.Padding.Top - RootGrid.Padding.Bottom;
 		if (h <= 0) return;
 		double Used(View v) => v.IsVisible ? v.Height + v.Margin.VerticalThickness : 0;
-		var reserved = Used(BroadcastCard) + Used(PinnedBar) + Used(ReplyBar) + Used(InputBar) + Used(TeamChatStripScroll);
+		var reserved = Used(BroadcastCard) + Used(HiddenPollsBar) + Used(PinnedBar) + Used(ReplyBar) + Used(InputBar) + Used(TeamChatStripScroll);
 		const double messagePeek = 96;
 		var max = h - reserved - messagePeek;
 		// Before the bars are measured, fall back to a share of the page.

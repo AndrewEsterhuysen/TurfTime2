@@ -56,6 +56,22 @@
             </Grid>
         </Border>
 
+        <!-- Hidden polls (specs/polls.md): slim bar to bring back poll cards hidden on this device; built in ChatPage.Polls.cs -->
+        <Grid x:Name="HiddenPollsBar" IsVisible="False" ColumnDefinitions="*, Auto" Padding="16,0,8,0" HeightRequest="34"
+              BackgroundColor="{AppThemeBinding Light={StaticResource PvPrimaryContainerLight}, Dark={StaticResource PvPrimaryContainerDark}}">
+            <Grid.GestureRecognizers>
+                <TapGestureRecognizer Tapped="OnShowHiddenPollsTapped" />
+            </Grid.GestureRecognizers>
+            <Label x:Name="HiddenPollsLabel" Grid.Column="0" Style="{StaticResource PvCaption}" VerticalOptions="Center"
+                   LineBreakMode="TailTruncation" MaxLines="1"
+                   TextColor="{AppThemeBinding Light={StaticResource PvTextLight}, Dark={StaticResource PvTextDark}}" />
+            <Button x:Name="HiddenPollsShowButton" Grid.Column="1" Text="Show" Style="{StaticResource PvButtonText}"
+                    FontSize="13" Padding="12,0" MinimumHeightRequest="34" HeightRequest="34"
+                    SemanticProperties.Description="Show hidden polls"
+                    TextColor="{AppThemeBinding Light={StaticResource PvPrimaryLight}, Dark={StaticResource PvPrimaryDark}}"
+                    Clicked="OnShowHiddenPollsClicked" />
+        </Grid>
+
         <!-- Poll cards (specs/polls.md): open polls, and closed ones for 7 days; built in ChatPage.Polls.cs -->
         <!-- Scrolls when the poll cards (e.g. an expanded team sheet) are taller than the space above the composer. -->
         <ScrollView x:Name="PollCardsScroll" IsVisible="False" Orientation="Vertical">

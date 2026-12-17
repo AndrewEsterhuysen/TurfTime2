@@ -300,8 +300,11 @@ public static class PollLogic
             : poll.Votes.ContainsKey(uid);
     }
 
-    /// <summary>Members can hide a card only after answering it (creators/admins too: same rule).</summary>
-    public static bool CanHide(Poll poll, string uid) => HasAnswered(poll, uid);
+    /// <summary>
+    /// Any visible poll card can be hidden on this device, even before answering, to read the chat.
+    /// Hiding is reversible: the hidden-polls bar at the top of Chat shows it again.
+    /// </summary>
+    public static bool CanHide(Poll poll, string uid) => poll is not null;
 
     public static bool CanManage(Poll poll, string uid, bool isPollAdmin)
         => isPollAdmin || (!string.IsNullOrEmpty(uid) && string.Equals(poll.CreatedByUid, uid, StringComparison.Ordinal));
@@ -624,6 +627,31 @@ public sealed class PollDeviceState
     }
 
     public bool IsHidden(string teamId, string pollId) => GetList("poll_hidden_" + teamId).Contains(pollId, StringComparer.Ordinal);
+
+    /// <summary>Poll ids this device hid for the team (oldest first). Reads only the local store.</summary>
+    public IReadOnlyList<string> HiddenPolls(string teamId) => string.IsNullOrEmpty(teamId) ? [] : GetList("poll_hidden_" + teamId);
+
+    /// <summary>Hidden polls that are still in Chat: hidden ids among <paramref name="chatPollIds"/> (the loaded poll pointers), newest first.</summary>
+    public List<string> HiddenPollsInChat(string teamId, IEnumerable<string> chatPollIds)
+    {
+        var hidden = HiddenPolls(teamId);
+        var result = new List<string>();
+        foreach (var id in chatPollIds)
+            if (!string.IsNullOrEmpty(id) && hidden.Contains(id, StringComparer.Ordinal) && !result.Contains(id, StringComparer.Ordinal))
+                result.Add(id);
+        return result;
+    }
+
+    public void Unhide(string teamId, string pollId) => UnhideAll(teamId, [pollId]);
+
+    /// <summary>Show hidden poll cards again on this device.</summary>
+    public void UnhideAll(string teamId, IEnumerable<string> pollIds)
+    {
+        if (string.IsNullOrEmpty(teamId)) return;
+        var ids = pollIds.ToHashSet(StringComparer.Ordinal);
+        var list = GetList("poll_hidden_" + teamId);
+        if (list.RemoveAll(ids.Contains) > 0) SetList("poll_hidden_" + teamId, list);
+    }
 
     public void Hide(string teamId, string pollId)
     {
