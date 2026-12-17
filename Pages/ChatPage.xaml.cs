@@ -48,6 +48,8 @@ public partial class ChatPage : ContentPage
 		if (Application.Current is not null)
 			Application.Current.RequestedThemeChanged += (_, _) =>
 				MainThread.BeginInvokeOnMainThread(() => ChatBackground.Invalidate());
+		RootGrid.SizeChanged += (_, _) => UpdatePollCardsMaxHeight();
+		InputBar.SizeChanged += (_, _) => UpdatePollCardsMaxHeight();
 		MessagesList.ItemsSource = _listItems;
 		MessagesList.ItemTemplate = new ChatItemTemplateSelector
 		{
@@ -1831,6 +1833,8 @@ public partial class ChatPage : ContentPage
 				RootGrid.Padding = overlap > 0.5
 					? new Thickness(0, 0, 0, overlap)
 					: default;
+
+				UpdatePollCardsMaxHeight();
 
 				if (overlap > 0.5)
 					ScrollMessagesToEnd(animate: false);

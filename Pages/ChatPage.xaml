@@ -57,7 +57,10 @@
         </Border>
 
         <!-- Poll cards (specs/polls.md): open polls, and closed ones for 7 days; built in ChatPage.Polls.cs -->
-        <VerticalStackLayout x:Name="PollCardsHost" IsVisible="False" Spacing="0" Padding="0,4" />
+        <!-- Scrolls when the poll cards (e.g. an expanded team sheet) are taller than the space above the composer. -->
+        <ScrollView x:Name="PollCardsScroll" IsVisible="False" Orientation="Vertical">
+            <VerticalStackLayout x:Name="PollCardsHost" Spacing="0" Padding="0,4" />
+        </ScrollView>
 
         <!-- Pinned message (admin/coach) -->
         <Border x:Name="PinnedBar"

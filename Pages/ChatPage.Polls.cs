@@ -14,6 +14,7 @@ public partial class ChatPage
 	private readonly PollDeviceState _pollState = new(new PreferencesBroadcastStore());
 	private readonly Dictionary<string, IDisposable?> _pollWatches = new(StringComparer.Ordinal);
 	private readonly Dictionary<string, Poll> _polls = new(StringComparer.Ordinal);
+	private bool _pollCardsSizeHooked;
 	private readonly HashSet<string> _expandedPolls = new(StringComparer.Ordinal);
 	private readonly HashSet<string> _pollFallbackClosing = new(StringComparer.Ordinal);
 	private List<string> _pollOrder = new();
@@ -86,7 +87,7 @@ public partial class ChatPage
 			_pollOrder.Clear();
 			_expandedPolls.Clear();
 			PollCardsHost.Children.Clear();
-			PollCardsHost.IsVisible = false;
+			PollCardsScroll.IsVisible = false;
 		}
 	}
 
@@ -163,6 +164,7 @@ public partial class ChatPage
 
 	private void RenderPollCards()
 	{
+		var scrollY = PollCardsScroll.ScrollY;
 		PollCardsHost.Children.Clear();
 		var now = DateTimeOffset.UtcNow;
 		foreach (var id in _pollOrder)
@@ -172,7 +174,14 @@ public partial class ChatPage
 			try { PollCardsHost.Children.Add(BuildPollCard(poll, now)); }
 			catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[Chat] poll card: {ex.Message}"); }
 		}
-		PollCardsHost.IsVisible = PollCardsHost.Children.Count > 0;
+		PollCardsScroll.IsVisible = PollCardsHost.Children.Count > 0;
+		UpdatePollCardsMaxHeight();
+		// Cards are rebuilt after every answer; keep the user's place in a long team sheet.
+		if (scrollY > 0 && PollCardsScroll.IsVisible)
+			Dispatcher.Dispatch(async () =>
+			{
+				try { await PollCardsScroll.ScrollToAsync(0, scrollY, false); } catch { /* ignore */ }
+			});
 	}
 
 	private View BuildPollCard(Poll poll, DateTimeOffset now)
@@ -313,5 +322,33 @@ public partial class ChatPage
 	{
 		_returningFromModal = true;
 		await Navigation.PushModalAsync(new NavigationPage(new PollResultsPage(poll.TeamId, poll.Id, IsPollAdmin(poll.TeamId), _memberNames)));
+	}
+
+	/// <summary>
+	/// Row 0 of the Chat grid is Auto-sized and outside the message list, so tall poll cards (an expanded team
+	/// sheet) used to push past the screen with nothing to scroll. Cap the poll cards area to the space left
+	/// above the composer (keeping a peek of the messages) so it scrolls instead.
+	/// </summary>
+	private void UpdatePollCardsMaxHeight()
+	{
+		if (!PollCardsScroll.IsVisible) return;
+		// Other bars in row 0 can appear or change size after the cards were drawn; re-measure then.
+		if (!_pollCardsSizeHooked)
+		{
+			_pollCardsSizeHooked = true;
+			foreach (var v in new View[] { BroadcastCard, PinnedBar, ReplyBar, TeamChatStripScroll })
+				v.SizeChanged += (_, _) => UpdatePollCardsMaxHeight();
+		}
+		var h = RootGrid.Height - RootGrid.Padding.Top - RootGrid.Padding.Bottom;
+		if (h <= 0) return;
+		double Used(View v) => v.IsVisible ? v.Height + v.Margin.VerticalThickness : 0;
+		var reserved = Used(BroadcastCard) + Used(PinnedBar) + Used(ReplyBar) + Used(InputBar) + Used(TeamChatStripScroll);
+		const double messagePeek = 96;
+		var max = h - reserved - messagePeek;
+		// Before the bars are measured, fall back to a share of the page.
+		if (InputBar.IsVisible && InputBar.Height <= 0) max = h * 0.55;
+		max = Math.Max(max, Math.Min(160, h * 0.4));
+		if (Math.Abs(PollCardsScroll.MaximumHeightRequest - max) > 0.5)
+			PollCardsScroll.MaximumHeightRequest = max;
 	}
 }
