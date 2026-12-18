@@ -886,7 +886,7 @@ Built to this spec with the approved defaults. Where the build differs from the 
 - **onPollWritten** runs with retry on and ignores events older than 1 hour.
 - **Push**: poll and reminder pushes read the poll question (one extra read per push). Tapping a poll push opens that team's Chat, where the card is.
 - **Chat**: poll and reminder messages are not shown as bubbles; the card is pinned under the news card. Chat listens to at most 3 polls (newest pointers, plus polls remembered on the device). The poll doc listener is a change signal; each change reloads the poll via REST (no SDK map parsing).
-- **New poll** button is the chart icon next to the camera in the Chat input bar (Chat has no toolbar).
+- **New poll** is in the **+** menu on the left of the Chat input bar, with Take photo and Choose photos (Chat has no toolbar). The message box is multi-line: it grows from 1 to about 5 lines, then scrolls.
 - **Fallback close**: if a creator/admin opens Chat after the deadline and the poll is still open, their app closes it with reason `deadline`.
 - **Club admins** with full control may create polls and their Chat pointer (rules); the app has no entry point because club admins without a team seat don't use Chat.
 - **Reports → Polls** has a season picker (2026 to the current year) and a poll picker with an "All polls" season report. Email/attachment/view work like match reports (subject "Turf Timer Poll Report").

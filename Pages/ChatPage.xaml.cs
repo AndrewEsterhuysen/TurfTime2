@@ -1433,6 +1433,34 @@ public partial class ChatPage : ContentPage
 		}
 	}
 
+	/// <summary>+ menu: Take photo, Choose photos, and New poll when this user may create polls.</summary>
+	private async void OnAttachClicked(object? sender, EventArgs e)
+	{
+		const string takePhoto = "Take photo";
+		const string choosePhotos = "Choose photos";
+		const string newPoll = "New poll";
+		var buttons = CanCreatePoll(_teamId)
+			? new[] { takePhoto, choosePhotos, newPoll }
+			: new[] { takePhoto, choosePhotos };
+		string choice;
+		try
+		{
+			choice = await DisplayActionSheetAsync(null, "Cancel", null, buttons);
+		}
+		catch (Exception ex)
+		{
+			System.Diagnostics.Debug.WriteLine($"[Chat] + menu: {ex.Message}");
+			return;
+		}
+		// The existing handlers keep their own guards (no chat service, local team).
+		switch (choice)
+		{
+			case takePhoto: OnCameraClicked(sender, e); break;
+			case choosePhotos: OnGalleryClicked(sender, e); break;
+			case newPoll: OnNewPollClicked(sender, e); break;
+		}
+	}
+
 	private async void OnCameraClicked(object? sender, EventArgs e)
 	{
 		if (_chat is null || string.IsNullOrEmpty(_teamId) || _teamId.StartsWith("local_"))
@@ -1858,10 +1886,9 @@ public partial class ChatPage : ContentPage
 		InputBar.SetPv(VisualElement.BackgroundColorProperty, PitchVolt.Surface);
 		SendButton.SetPv(VisualElement.BackgroundColorProperty, PitchVolt.Primary);
 		SendButton.SetPv(Button.TextColorProperty, PitchVolt.OnPrimary);
-		CameraButton.SetPv(Button.TextColorProperty, PitchVolt.TextSecondary);
-		GalleryButton.SetPv(Button.TextColorProperty, PitchVolt.TextSecondary);
-		MessageEntry.SetPv(Entry.TextColorProperty, PitchVolt.Text);
-		MessageEntry.SetPv(Entry.PlaceholderColorProperty, PitchVolt.TextSecondary);
+		AttachButton.SetPv(Button.TextColorProperty, PitchVolt.TextSecondary);
+		MessageEntry.SetPv(Editor.TextColorProperty, PitchVolt.Text);
+		MessageEntry.SetPv(Editor.PlaceholderColorProperty, PitchVolt.TextSecondary);
 		MessageEntry.BackgroundColor = Colors.Transparent;
 	}
 

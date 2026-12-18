@@ -48,9 +48,9 @@ public partial class ChatPage
 		   && !TeamOnlineAccessCache.IsPaused(teamId)
 		   && (IsPollAdmin(teamId) || TeamPollOptions.MembersCanCreate(teamId));
 
+	/// <summary>The + menu decides whether to offer "New poll" when tapped; keep the members' setting fresh.</summary>
 	private void UpdatePollButton()
 	{
-		PollButton.IsVisible = CanCreatePoll(_teamId);
 		var team = _teamId;
 		if (!string.IsNullOrEmpty(team) && !team.StartsWith("local_", StringComparison.Ordinal) && !IsPollAdmin(team))
 		{
@@ -58,10 +58,6 @@ public partial class ChatPage
 			_ = Task.Run(async () =>
 			{
 				await TeamPollOptions.RefreshAsync(team);
-				MainThread.BeginInvokeOnMainThread(() =>
-				{
-					if (string.Equals(team, _teamId, StringComparison.Ordinal)) PollButton.IsVisible = CanCreatePoll(team);
-				});
 			});
 		}
 	}

@@ -151,71 +151,60 @@
                     Clicked="OnCancelReplyClicked" />
         </Grid>
 
-        <!-- High-contrast input so iOS caret/text are always visible and tappable -->
+        <!-- High-contrast input so iOS caret/text are always visible and tappable.
+             Option 1: + menu (photo / poll), multi-line auto-growing message box (1 to about 5 lines, then scrolls), Send. -->
         <Grid x:Name="InputBar"
               Grid.Row="3"
-              ColumnDefinitions="Auto, Auto, Auto, *, Auto"
-              Padding="16,8"
-              ColumnSpacing="4"
+              ColumnDefinitions="Auto, *, Auto"
+              Padding="12,8"
+              ColumnSpacing="6"
               BackgroundColor="{AppThemeBinding Light={StaticResource PvSurfaceLight}, Dark={StaticResource PvSurfaceDark}}">
-            <Button x:Name="PollButton"
+            <Button x:Name="AttachButton"
                     Grid.Column="0"
                     Style="{StaticResource PvIconButton}"
-                    Text="{StaticResource PvIconChart}"
-                    SemanticProperties.Description="New poll"
-                    Clicked="OnNewPollClicked"
-                    IsVisible="False"
-                    VerticalOptions="Center" />
-            <Button x:Name="CameraButton"
-                    Grid.Column="1"
-                    Style="{StaticResource PvIconButton}"
-                    Text="{StaticResource PvIconCamera}"
-                    SemanticProperties.Description="Take a photo"
-                    Clicked="OnCameraClicked"
-                    VerticalOptions="Center" />
-            <Button x:Name="GalleryButton"
-                    Grid.Column="2"
-                    Style="{StaticResource PvIconButton}"
-                    Text="{StaticResource PvIconPhotoLibrary}"
-                    SemanticProperties.Description="Choose photos"
-                    Clicked="OnGalleryClicked"
-                    VerticalOptions="Center" />
-            <Border Grid.Column="3"
+                    Text="+"
+                    FontFamily="InterSemiBold"
+                    FontSize="30"
+                    SemanticProperties.Description="Add photo or poll"
+                    Clicked="OnAttachClicked"
+                    VerticalOptions="End" />
+            <Border Grid.Column="1"
                     StrokeThickness="1"
                     Stroke="{AppThemeBinding Light={StaticResource PvOutlineLight}, Dark={StaticResource PvOutlineDark}}"
                     BackgroundColor="{AppThemeBinding Light={StaticResource PvBackgroundLight}, Dark={StaticResource PvBackgroundDark}}"
-                    Padding="16,4"
-                    VerticalOptions="Center">
+                    Padding="14,4"
+                    VerticalOptions="End">
                 <Border.StrokeShape>
                     <RoundRectangle CornerRadius="22" />
                 </Border.StrokeShape>
-                <Entry x:Name="MessageEntry"
-                       Placeholder="Type a message..."
-                       FontFamily="Inter"
-                       FontSize="15"
-                       PlaceholderColor="{AppThemeBinding Light={StaticResource PvTextSecondaryLight}, Dark={StaticResource PvTextSecondaryDark}}"
-                       TextColor="{AppThemeBinding Light={StaticResource PvTextLight}, Dark={StaticResource PvTextDark}}"
-                       BackgroundColor="Transparent"
-                       MaxLength="500"
-                       Keyboard="Chat"
-                       IsTextPredictionEnabled="True"
-                       ReturnType="Send"
-                       VerticalOptions="Center"
-                       MinimumHeightRequest="40"
-                       Focused="OnMessageEntryFocused"
-                       Unfocused="OnMessageEntryUnfocused"
-                       Completed="OnSendClicked" />
+                <!-- Keeps the name MessageEntry so the send, photo caption and reply code stays unchanged. -->
+                <Editor x:Name="MessageEntry"
+                        Placeholder="Type a message..."
+                        FontFamily="Inter"
+                        FontSize="15"
+                        PlaceholderColor="{AppThemeBinding Light={StaticResource PvTextSecondaryLight}, Dark={StaticResource PvTextSecondaryDark}}"
+                        TextColor="{AppThemeBinding Light={StaticResource PvTextLight}, Dark={StaticResource PvTextDark}}"
+                        BackgroundColor="Transparent"
+                        AutoSize="TextChanges"
+                        MinimumHeightRequest="40"
+                        MaximumHeightRequest="120"
+                        MaxLength="500"
+                        Keyboard="Chat"
+                        IsTextPredictionEnabled="True"
+                        VerticalOptions="Center"
+                        Focused="OnMessageEntryFocused"
+                        Unfocused="OnMessageEntryUnfocused" />
             </Border>
             <Button x:Name="SendButton"
-                    Grid.Column="4"
+                    Grid.Column="2"
                     Text="{StaticResource PvIconSend}"
                     FontFamily="MaterialSymbols"
                     FontSize="22"
                     SemanticProperties.Description="Send"
                     Clicked="OnSendClicked"
-                    Margin="8,0,0,0"
+                    Margin="2,0,0,0"
                     Padding="0"
-                    VerticalOptions="Center"
+                    VerticalOptions="End"
                     WidthRequest="48"
                     HeightRequest="48"
                     CornerRadius="24"
